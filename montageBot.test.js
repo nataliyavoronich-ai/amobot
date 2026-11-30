@@ -33,8 +33,21 @@ const channelPosts = [];
 let uploads = 0;
 
 const senseiCalls = [];
+const senseiClosed = []; // закрытия задач через Sensei (element/task/complete)
 
 axios.post = async (url, body, config) => {
+  // Закрытие задачи через API Sensei (так закрывают задачи и другие боты).
+  if (String(url).includes("api.sensei.plus/v1/element/task/complete")) {
+    senseiClosed.push({ body, headers: config.headers });
+
+    const task = tasks.find((t) => t.id === body.task_id);
+
+    task.is_completed = true;
+    task.updated_at = NOW;
+    task.result = body.result_caption;
+    return { status: 200, data: { status: "success" } };
+  }
+
   if (String(url).includes("api.sensei.plus")) {
     senseiCalls.push({ url, body, token: config.headers["X-Auth-Sensei-Token"] });
     return { status: 200, data: {} };
@@ -290,6 +303,10 @@ const ctx = {
         status: 200,
         data: { name: "Екатерина", custom_fields_values: [{ field_code: "PHONE", values: [{ value: "+74951111111" }] }] }
       };
+    }
+
+    if (url.endsWith("/api/v4/account")) {
+      return { status: 200, data: { id: 31415 } };
     }
 
     if (url.includes("/custom_fields")) {
@@ -938,6 +955,44 @@ async function main() {
     // черновика больше нет: повторный вход сразу показывает карточку
     await say(foreman, "Загрузить отчет");
     assert.match(await say(foreman, "🔧 555"), /Монтаж проведён\./);
+  });
+
+  await check("задачи закрываются через API Sensei (element/task/complete), без токена — напрямую в amoCRM", async () => {
+    // все закрытия выше шли через Sensei с нужными полями и заголовками
+    assert.ok(senseiClosed.length > 5, `закрытий через Sensei: ${senseiClosed.length}`);
+
+    const first = senseiClosed.find((item) => item.body.task_id === 900);
+
+    assert.deepStrictEqual(first.body, { entity_id: 100, entity_type: 1, result_caption: "Монтаж завершен", task_id: 900 });
+    assert.strictEqual(first.headers["X-Auth-Sensei-Token"], "sensei-test");
+    assert.strictEqual(first.headers["X-Account"], 31415);
+
+    // если Sensei недоступен — запасной путь: закрытие напрямую в amoCRM
+    const baseGet = ctx.amoCrmGet;
+    const patchLog = [];
+    const basePatch = ctx.amoCrmPatch;
+
+    ctx.amoCrmPatch = async (url, body) => {
+      patchLog.push(url);
+      return basePatch(url, body);
+    };
+
+    const baseAxiosPost = axios.post;
+
+    axios.post = async (url, body, config) =>
+      String(url).includes("element/task/complete") ? { status: 500, data: { error: "x" } } : baseAxiosPost(url, body, config);
+
+    tasks.push({ id: 960, task_type_id: F.TASK_TYPE.CONFIRM_MONTAGE, is_completed: false, entity_id: 100, complete_till: NOW, updated_at: NOW });
+    await say(foreman, "Подтвердить монтаж");
+    await say(foreman, "1234");
+    await say(foreman, "Выезд подтвержден");
+
+    assert.ok(patchLog.some((url) => url.endsWith("/tasks/960")), "задача должна закрыться напрямую в amoCRM");
+    assert.strictEqual(tasks.find((t) => t.id === 960).result, "Выезд подтвержден");
+
+    axios.post = baseAxiosPost;
+    ctx.amoCrmPatch = basePatch;
+    ctx.amoCrmGet = baseGet;
   });
 
   await check("повторное «Завершить» не плодит задачи и записи", async () => {

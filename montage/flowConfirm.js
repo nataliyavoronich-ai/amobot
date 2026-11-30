@@ -95,7 +95,7 @@ async function closeAndContinue(env, state, flow, result) {
   const task = await findTask(ctx, flow.leadId);
 
   if (task) {
-    await amo.closeTask(ctx, task.id, result);
+    await amo.closeTask(ctx, task.id, result, flow.leadId);
   }
 
   state.flow = null;

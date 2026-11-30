@@ -199,7 +199,7 @@ async function finishAccepted(env, state, lead) {
   const rates = tariffs(slot, settingsStore.findMotivation(settings, row));
 
   if (!flow.data.done.task) {
-    await amo.closeTask(ctx, flow.taskId, RESULT.REPORT_ACCEPTED);
+    await amo.closeTask(ctx, flow.taskId, RESULT.REPORT_ACCEPTED, flow.leadId);
     flow.data.done.task = true;
   }
 
@@ -252,7 +252,7 @@ async function handle(env, state, input) {
     }
 
     if (!flow.data.done.task) {
-      await amo.closeTask(ctx, flow.taskId, RESULT.SEND_BACK);
+      await amo.closeTask(ctx, flow.taskId, RESULT.SEND_BACK, flow.leadId);
       flow.data.done.task = true;
     }
 

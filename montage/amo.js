@@ -6,6 +6,7 @@
 
 const { FIELD, SLOT_FIELDS, TASK_TYPE, COST_APPROVAL_NEW_FIELD_NAME } = require("./constants");
 const calc = require("./calc");
+const sensei = require("./sensei");
 
 function api(ctx, path) {
   return `https://${ctx.AMOCRM_SUBDOMAIN}.amocrm.ru/api/v4${path}`;
@@ -98,8 +99,15 @@ async function getRecentlyClosedTasks(ctx, typeId, fromUnix) {
   }
 }
 
-// Закрыть задачу с результатом. Уже закрытая задача — не ошибка.
-async function closeTask(ctx, taskId, resultText) {
+// Закрыть задачу с результатом. Основной способ — через API Sensei (как у ботов
+// инженеров и проектировщиков): тогда Sensei сразу знает о закрытии и продолжает
+// процесс, не дожидаясь открытия карточки. Если Sensei недоступен или не принял
+// задачу — закрываем напрямую в amoCRM. Уже закрытая задача — не ошибка.
+async function closeTask(ctx, taskId, resultText, leadId) {
+  if (leadId && (await sensei.completeTask(ctx, { leadId, taskId, resultCaption: resultText }))) {
+    return;
+  }
+
   const response = await ctx.amoCrmPatch(api(ctx, `/tasks/${taskId}`), {
     is_completed: true,
     result: { text: resultText }

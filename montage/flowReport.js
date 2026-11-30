@@ -1076,7 +1076,7 @@ async function finalize(env, state, result) {
     // 5) закрытие задачи «Отчет о монтаже»
     if (!done.task) {
       if (flow.taskId) {
-        await amo.closeTask(ctx, flow.taskId, result);
+        await amo.closeTask(ctx, flow.taskId, result, flow.leadId);
       } else {
         console.warn(`[Бот монтажников] У отчёта по сделке ${lead.id} нет id задачи — закрывать нечего.`);
       }
@@ -1198,7 +1198,7 @@ async function finalizeFixes(env, state) {
     }
 
     if (!done.task) {
-      await amo.closeTask(ctx, flow.taskId, RESULT.FIXES_DONE);
+      await amo.closeTask(ctx, flow.taskId, RESULT.FIXES_DONE, flow.leadId);
       done.task = true;
     }
   } catch (error) {
