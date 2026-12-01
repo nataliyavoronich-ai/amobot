@@ -21,6 +21,21 @@ app.use(express.urlencoded({ extended: true }));
 
 const PORT = process.env.PORT || 10000;
 
+// ------------------------------------------------------------
+// ТЕСТОВЫЙ ЭКЗЕМПЛЯР БОТА (по умолчанию выключено — боевой бот работает как раньше)
+// ------------------------------------------------------------
+// BOT_INSTANCE_PREFIX (например "test_") — добавляется к ключам Redis с
+// токенами amoMessenger, чтобы тестовый экземпляр бота со СВОИМ приложением
+// amoMessenger не затирал токены боевого. Токены amoCRM остаются общими
+// (одна интеграция amoCRM на все боты — их нельзя разводить).
+// DISABLE_DESIGNER_BOT=1 — не запускать внутри этого процесса бота
+// проектировщиков (его рассылки и опрос задач), чтобы тестовый экземпляр
+// не дублировал уведомления настоящим проектировщикам.
+const INSTANCE_PREFIX = process.env.BOT_INSTANCE_PREFIX || "";
+const DESIGNER_BOT_DISABLED = process.env.DISABLE_DESIGNER_BOT === "1";
+const AMOMESSENGER_ACCESS_TOKEN_KEY = `${INSTANCE_PREFIX}amomessenger_access_token`;
+const AMOMESSENGER_REFRESH_TOKEN_KEY = `${INSTANCE_PREFIX}amomessenger_refresh_token`;
+
 const AMOCRM_SUBDOMAIN = "zlmk";
 
 const AMOMESSENGER_CLIENT_ID =
@@ -309,13 +324,13 @@ async function saveAmoMessengerTokensToRedis() {
 
   await redisRequest([
     "SET",
-    "amomessenger_access_token",
+    AMOMESSENGER_ACCESS_TOKEN_KEY,
     amomessengerAccessToken
   ]);
 
   await redisRequest([
     "SET",
-    "amomessenger_refresh_token",
+    AMOMESSENGER_REFRESH_TOKEN_KEY,
     amomessengerRefreshToken
   ]);
 
@@ -340,13 +355,13 @@ async function loadAmoMessengerTokensFromRedis() {
     const accessResponse =
       await redisRequest([
         "GET",
-        "amomessenger_access_token"
+        AMOMESSENGER_ACCESS_TOKEN_KEY
       ]);
 
     const refreshResponse =
       await redisRequest([
         "GET",
-        "amomessenger_refresh_token"
+        AMOMESSENGER_REFRESH_TOKEN_KEY
       ]);
 
     const redisAccessToken =
@@ -7900,7 +7915,9 @@ const designerBotContext = {
   YANDEX_DISK_ROOT_FOLDER
 };
 
-designerBot.init(app, designerBotContext);
+if (!DESIGNER_BOT_DISABLED) {
+  designerBot.init(app, designerBotContext);
+}
 
 // Бот производства теперь отдельный процесс (productionBotServer.js,
 // своё PM2-приложение, свой порт) — см. комментарий в начале этого файла
@@ -7955,8 +7972,12 @@ async function startServer() {
 
   await loadAmoCrmTokensFromRedis();
 await loadAmoMessengerTokensFromRedis();
-  await designerBot.loadTokens(designerBotContext);
-  designerBot.startSchedulers(designerBotContext);
+  if (!DESIGNER_BOT_DISABLED) {
+    await designerBot.loadTokens(designerBotContext);
+    designerBot.startSchedulers(designerBotContext);
+  } else {
+    console.log("Бот проектировщиков в этом экземпляре отключён (DISABLE_DESIGNER_BOT=1).");
+  }
 
   app.listen(
     PORT,
