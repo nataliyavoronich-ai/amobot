@@ -76,14 +76,14 @@ async function say(env, text) {
   r = await say(env, "123");
   assert.ok(/номер телефона/.test(r.text));
   r = await say(env, "8 (999) 123-45-67");
-  assert.strictEqual(r.text, "Номер договора:");
-  r = await say(env, "ДГ-12");
-  assert.ok(/только буквы, цифры/.test(r.text));
-  r = await say(env, "ДГ12/2026");
   assert.strictEqual(r.text, "E-mail клиента:");
   r = await say(env, "не-почта");
   assert.ok(/корректный адрес/.test(r.text));
   r = await say(env, "client@mail.ru");
+  assert.strictEqual(r.text, "Номер договора:");
+  r = await say(env, "ДГ-12");
+  assert.ok(/только буквы, цифры/.test(r.text));
+  r = await say(env, "ДГ12/2026");
   assert.ok(r.text.includes("Оплата по договору ДГ12/2026"));
   assert.ok(r.text.includes("E-mail: client@mail.ru"));
   assert.deepStrictEqual(r.buttons, ["Отправить на e-mail", "Создать QR", "Создать ссылку на оплату", "Назад"]);
@@ -110,14 +110,11 @@ async function say(env, text) {
   assert.deepStrictEqual(calls.filter((c) => c[0] === "send"), [["send", "1000"]]);
   assert.strictEqual(calls.filter((c) => c[0] === "revoke").length, 0);
 
-  // назад: из «действий» к e-mail, затем к договору; счёт отзывается и создастся заново
-  r = await say(env, "Назад");
-  assert.strictEqual(r.text, "E-mail клиента:");
-  assert.ok(calls.some((c) => c[0] === "revoke" && c[1] === "1000"));
+  // назад: из «действий» к договору; счёт отзывается и создастся заново
   r = await say(env, "Назад");
   assert.strictEqual(r.text, "Номер договора:");
+  assert.ok(calls.some((c) => c[0] === "revoke" && c[1] === "1000"));
   r = await say(env, "55");
-  r = await say(env, "client@mail.ru");
   assert.ok(r.text.includes("Договор: 55"));
   failCreate = true;
   r = await say(env, "Создать ссылку на оплату");
@@ -125,7 +122,7 @@ async function say(env, text) {
   failCreate = false;
 
   // назад по всем шагам до выхода в меню
-  for (const expected of ["E-mail клиента:", "Номер договора:", "Телефон:", "Фамилия Имя клиента:", "Сумма к оплате:"]) {
+  for (const expected of ["Номер договора:", "E-mail клиента:", "Телефон:", "Фамилия Имя клиента:", "Сумма к оплате:"]) {
     r = await say(env, "Назад");
     assert.strictEqual(r.text, expected);
   }

@@ -1,6 +1,6 @@
 // ============================================================
 // Сценарий «Создать счет» (PayKeeper) для бота инженеров.
-// Шаги: сумма → фамилия и имя клиента → телефон → номер договора → e-mail →
+// Шаги: сумма → фамилия и имя клиента → телефон → e-mail → номер договора →
 // действие (отправить на e-mail / QR / ссылка). На каждом шаге есть кнопка «Назад».
 // Счёт в PayKeeper создаётся при выборе действия, а не раньше: так при
 // возврате «Назад» и правке данных не остаётся лишних счетов. E-mail клиента
@@ -15,7 +15,7 @@ const BTN_QR = "Создать QR";
 const BTN_LINK = "Создать ссылку на оплату";
 const ACTION_BUTTONS = [BTN_EMAIL, BTN_QR, BTN_LINK, BACK];
 
-const STEPS = ["amount", "name", "phone", "contract", "email", "actions"];
+const STEPS = ["amount", "name", "phone", "email", "contract", "actions"];
 
 // Состояние по пользователям (в памяти процесса, как и у остальных сценариев бота).
 const flows = new Map();
@@ -71,7 +71,7 @@ const PROMPTS = {
   email: "E-mail клиента:"
 };
 
-const PREVIOUS = { name: "amount", phone: "name", contract: "phone", email: "contract", actions: "email" };
+const PREVIOUS = { name: "amount", phone: "name", email: "phone", contract: "email", actions: "contract" };
 
 async function ask(send, flow, step) {
   flow.step = step;
@@ -262,19 +262,6 @@ async function handle({ userKey, text, send, sendImage, onExit }) {
       }
 
       flow.data.phone = phone;
-      await ask(send, flow, "contract");
-      return true;
-    }
-
-    case "contract": {
-      const contract = parseContract(input);
-
-      if (!contract) {
-        await send("Номер договора может содержать только буквы, цифры и знак «/». Введите корректное значение.", [BACK]);
-        return true;
-      }
-
-      flow.data.contract = contract;
       await ask(send, flow, "email");
       return true;
     }
@@ -288,6 +275,19 @@ async function handle({ userKey, text, send, sendImage, onExit }) {
       }
 
       flow.data.email = email;
+      await ask(send, flow, "contract");
+      return true;
+    }
+
+    case "contract": {
+      const contract = parseContract(input);
+
+      if (!contract) {
+        await send("Номер договора может содержать только буквы, цифры и знак «/». Введите корректное значение.", [BACK]);
+        return true;
+      }
+
+      flow.data.contract = contract;
       await ask(send, flow, "actions");
       return true;
     }
