@@ -2,6 +2,7 @@ const express = require("express");
 const axios = require("axios");
 const crypto = require("crypto");
 const designerBot = require("./designerBot");
+const invoiceFlow = require("./invoiceFlow");
 // Бот производства больше не require'ится здесь — он отдельный процесс,
 // см. productionBotServer.js.
 
@@ -144,7 +145,8 @@ const MAIN_MENU_BUTTONS = [
   "Подтвердить замер",
   "Провести замер",
   "Загрузить фотоотчет",
-  "Внести правки"
+  "Внести правки",
+  "Создать счет"
 ];
 
 // ============================================================
@@ -548,6 +550,7 @@ function resetUserState(userKey) {
   delete userPendingCorrectionUpload[userKey];
   delete userCorrectionUploadQueue[userKey];
   delete userPendingCorrectionComment[userKey];
+  invoiceFlow.reset(userKey);
 }
 
 // Кэш имён пользователей amoCRM (для поля "Ответственный менеджер"), чтобы не запрашивать одного и того же пользователя много раз подряд.
@@ -2178,6 +2181,65 @@ async function selDuplicateFileBestEffort(key, fileUrl) {
       "Selectel S3: не удалось продублировать файл:",
       key,
       error.message
+    );
+  }
+}
+
+// ============================================================
+// ОТПРАВКА КАРТИНКИ В ЛИЧНЫЙ ЧАТ (например, QR-код счёта)
+// 1) POST api.amo.tm/v1.3/files/upload (multipart) → file_id
+// 2) sendMessage с вложением {file_id}
+// Нужно разрешение приложения files:w. При ошибке выбрасывает исключение —
+// вызывающий код присылает ссылку текстом.
+// ============================================================
+
+async function sendDirectImage(directId, buffer, filename) {
+  if (!amomessengerAccessToken) {
+    throw new Error("Токен amoMessenger не найден");
+  }
+
+  const upload = () => {
+    const form = new FormData();
+
+    form.append("filename", filename);
+    form.append("file", new Blob([buffer], { type: "image/png" }), filename);
+
+    return axios.post("https://api.amo.tm/v1.3/files/upload", form, {
+      headers: { Authorization: `Bearer ${amomessengerAccessToken}` },
+      timeout: 60000,
+      validateStatus: () => true
+    });
+  };
+
+  let uploaded = await upload();
+
+  if (uploaded.status === 401 || uploaded.status === 403) {
+    await refreshAmoMessengerToken();
+    uploaded = await upload();
+  }
+
+  if (uploaded.status !== 200 || !uploaded.data || !uploaded.data.file_id) {
+    throw new Error(
+      `загрузка файла HTTP ${uploaded.status} ${JSON.stringify(uploaded.data).slice(0, 200)}`
+    );
+  }
+
+  const response = await axios.post(
+    `https://api.amo.tm/v1.3/direct/${directId}/sendMessage`,
+    { attachments: [{ file_id: uploaded.data.file_id }] },
+    {
+      headers: {
+        Authorization: `Bearer ${amomessengerAccessToken}`,
+        "Content-Type": "application/json"
+      },
+      timeout: 30000,
+      validateStatus: () => true
+    }
+  );
+
+  if (response.status >= 400) {
+    throw new Error(
+      `отправка картинки HTTP ${response.status} ${JSON.stringify(response.data).slice(0, 200)}`
     );
   }
 }
@@ -4763,6 +4825,7 @@ async function processUserMessage({
   userKey,
   userName,
   send,
+  sendImage,
   finish,
   imageUrls
 }) {
@@ -4819,7 +4882,8 @@ async function processUserMessage({
 
   const allowsFreeTextBesideButtons =
     !!userPendingBudgetEdit[userKey] ||
-    !!userPendingEmailEdit[userKey];
+    !!userPendingEmailEdit[userKey] ||
+    invoiceFlow.isActive(userKey);
 
   if (
     lastBotMessageForGuard &&
@@ -4839,6 +4903,28 @@ async function processUserMessage({
       lastBotMessageForGuard.buttons
     );
 
+    return;
+  }
+
+  // ------------------------------------------------------
+  // СОЗДАТЬ СЧЕТ (PayKeeper)
+  // ------------------------------------------------------
+
+  if (trimmedText === invoiceFlow.BUTTON_TEXT) {
+    resetUserState(userKey);
+    await invoiceFlow.start(userKey, send);
+    return;
+  }
+
+  if (
+    await invoiceFlow.handle({
+      userKey,
+      text: trimmedText,
+      send,
+      sendImage,
+      onExit: () => send(MAIN_MENU_TEXT, MAIN_MENU_BUTTONS)
+    })
+  ) {
     return;
   }
 
@@ -7846,6 +7932,9 @@ await processUserMessage({
         options
       )
   ),
+
+  sendImage: (buffer, filename) =>
+    sendDirectImage(directId, buffer, filename),
 
   finish: async () => {},
 
