@@ -1,9 +1,10 @@
 // ============================================================
 // Сценарий «Создать счет» (PayKeeper) для бота инженеров.
-// Шаги: сумма → фамилия и имя клиента → телефон → номер договора →
-// действие (e-mail / QR / ссылка). На каждом шаге есть кнопка «Назад».
+// Шаги: сумма → фамилия и имя клиента → телефон → номер договора → e-mail →
+// действие (отправить на e-mail / QR / ссылка). На каждом шаге есть кнопка «Назад».
 // Счёт в PayKeeper создаётся при выборе действия, а не раньше: так при
-// возврате «Назад» и правке данных не остаётся лишних счетов.
+// возврате «Назад» и правке данных не остаётся лишних счетов. E-mail клиента
+// спрашивается всегда, поэтому счёт создаётся один раз сразу с почтой.
 // ============================================================
 
 const paykeeper = require("./paykeeper");
@@ -14,7 +15,7 @@ const BTN_QR = "Создать QR";
 const BTN_LINK = "Создать ссылку на оплату";
 const ACTION_BUTTONS = [BTN_EMAIL, BTN_QR, BTN_LINK, BACK];
 
-const STEPS = ["amount", "name", "phone", "contract", "actions", "email"];
+const STEPS = ["amount", "name", "phone", "contract", "email", "actions"];
 
 // Состояние по пользователям (в памяти процесса, как и у остальных сценариев бота).
 const flows = new Map();
@@ -70,7 +71,7 @@ const PROMPTS = {
   email: "E-mail клиента:"
 };
 
-const PREVIOUS = { name: "amount", phone: "name", contract: "phone", actions: "contract", email: "actions" };
+const PREVIOUS = { name: "amount", phone: "name", contract: "phone", email: "contract", actions: "email" };
 
 async function ask(send, flow, step) {
   flow.step = step;
@@ -84,6 +85,7 @@ async function ask(send, flow, step) {
         `Клиент: ${d.clientName}\n` +
         `Телефон: ${d.phone}\n` +
         `Договор: ${d.contract}\n` +
+        `E-mail: ${d.email}\n` +
         `Услуга: Оплата по договору ${d.contract}\n\n` +
         "Выберите действие:",
       ACTION_BUTTONS
@@ -96,31 +98,24 @@ async function ask(send, flow, step) {
 
 // ---------- счёт ----------
 
-// Возвращает счёт; создаёт новый, если счёта ещё нет или нужен другой e-mail.
-async function ensureInvoice(flow, email) {
+// Возвращает счёт; создаёт его при первом обращении (e-mail клиента уже известен).
+async function ensureInvoice(flow) {
   const d = flow.data;
 
-  if (d.invoice && (!email || d.invoice.email === email)) {
+  if (d.invoice) {
     return d.invoice;
   }
 
-  const old = d.invoice;
   const created = await paykeeper.createInvoice({
     amount: d.amount,
     clientName: d.clientName,
     phone: d.phone,
     contract: d.contract,
-    email: email || ""
+    email: d.email
   });
 
-  d.invoice = { id: created.id, url: created.url, email: email || "" };
+  d.invoice = { id: created.id, url: created.url };
   console.log(`[Счёт] создан счёт ${created.id} на ${d.amount} ₽, договор ${d.contract}`);
-
-  if (old) {
-    paykeeper
-      .revokeInvoice(old.id)
-      .catch((error) => console.error(`[Счёт] не удалось отозвать прежний счёт ${old.id}:`, error.message));
-  }
 
   return d.invoice;
 }
@@ -137,7 +132,7 @@ async function doAction(ctx, flow, text) {
   const { send, sendImage } = ctx;
 
   if (text === BTN_EMAIL) {
-    await ask(send, flow, "email");
+    await sendByEmail(ctx, flow);
     return;
   }
 
@@ -145,7 +140,7 @@ async function doAction(ctx, flow, text) {
     let invoice;
 
     try {
-      invoice = await ensureInvoice(flow, "");
+      invoice = await ensureInvoice(flow);
     } catch (error) {
       console.error("[Счёт] ошибка создания счёта:", error.message);
       await send(`❌ Не удалось создать счёт: ${error.message}\nПопробуйте ещё раз или обратитесь к администратору.`, ACTION_BUTTONS);
@@ -176,18 +171,17 @@ async function doAction(ctx, flow, text) {
   await send("Выберите действие кнопкой.", ACTION_BUTTONS);
 }
 
-async function sendByEmail(ctx, flow, email) {
+async function sendByEmail(ctx, flow) {
   const { send } = ctx;
+  const email = flow.data.email;
 
   try {
-    const invoice = await ensureInvoice(flow, email);
+    const invoice = await ensureInvoice(flow);
 
     await paykeeper.sendInvoice(invoice.id);
-    flow.step = "actions";
     await send(`✅ Счёт отправлен на ${email}.`, ACTION_BUTTONS);
   } catch (error) {
     console.error("[Счёт] ошибка отправки на e-mail:", error.message);
-    flow.step = "actions";
     await send(`❌ Не удалось отправить счёт на e-mail: ${error.message}`, ACTION_BUTTONS);
   }
 }
@@ -281,13 +275,9 @@ async function handle({ userKey, text, send, sendImage, onExit }) {
       }
 
       flow.data.contract = contract;
-      await ask(send, flow, "actions");
+      await ask(send, flow, "email");
       return true;
     }
-
-    case "actions":
-      await doAction(ctx, flow, input);
-      return true;
 
     case "email": {
       const email = parseEmail(input);
@@ -297,9 +287,14 @@ async function handle({ userKey, text, send, sendImage, onExit }) {
         return true;
       }
 
-      await sendByEmail(ctx, flow, email);
+      flow.data.email = email;
+      await ask(send, flow, "actions");
       return true;
     }
+
+    case "actions":
+      await doAction(ctx, flow, input);
+      return true;
 
     default:
       return false;
