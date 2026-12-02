@@ -11,7 +11,7 @@ const paykeeper = require("./paykeeper");
 const mailer = require("./mailer");
 
 const BACK = "Назад";
-const BTN_EMAIL = "Отправить на e-mail";
+const BTN_EMAIL = "Отправить счет на e-mail";
 const BTN_QR = "Создать QR";
 const BTN_QR_EMAIL = "Отправить QR на e-mail";
 const ACTION_BUTTONS = [BTN_EMAIL, BTN_QR, BTN_QR_EMAIL, BACK];

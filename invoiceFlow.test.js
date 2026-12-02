@@ -101,7 +101,7 @@ async function say(env, text) {
   r = await say(env, "ДГ12/2026");
   assert.ok(r.text.includes("Оплата по договору ДГ12/2026"));
   assert.ok(r.text.includes("E-mail: client@mail.ru"));
-  assert.deepStrictEqual(r.buttons, ["Отправить на e-mail", "Создать QR", "Отправить QR на e-mail", "Назад"]);
+  assert.deepStrictEqual(r.buttons, ["Отправить счет на e-mail", "Создать QR", "Отправить QR на e-mail", "Назад"]);
   assert.strictEqual(calls.length, 0, "счёт создаётся только при выборе действия");
 
   // отдельной кнопки-ссылки нет
@@ -136,7 +136,7 @@ async function say(env, text) {
   failMail = false;
 
   // e-mail: тот же счёт (всегда один), письмо уходит на введённую почту
-  r = await say(env, "Отправить на e-mail");
+  r = await say(env, "Отправить счет на e-mail");
   assert.ok(r.text.includes("✅ Счёт отправлен на client@mail.ru"));
   assert.deepStrictEqual(calls.filter((c) => c[0] === "create").map((c) => c[1].email), ["client@mail.ru"]);
   assert.deepStrictEqual(calls.filter((c) => c[0] === "send"), [["send", "1000"]]);
