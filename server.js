@@ -182,7 +182,8 @@ function wrapSendWithLastMessageTracking(userKey, rawSend) {
 
     userLastBotMessage[userKey] = {
       text,
-      buttons: buttons || null
+      buttons: buttons || null,
+      options: options || null
     };
 
     return result;
@@ -516,9 +517,6 @@ const userPendingBudgetEdit = {};
 // Ожидание правки e-mail клиента (после шага с бюджетом).
 const userPendingEmailEdit = {};
 
-// После нажатия "Завершить отчет" бот просит указать результат отчета
-// (комментарий), прежде чем завершить задачу "Загруз. отчет(и)".
-const userPendingReportFinishComment = {};
 
 // Сбрасывает весь временный стейт конкретного пользователя
 function resetUserState(userKey) {
@@ -544,7 +542,6 @@ function resetUserState(userKey) {
   delete userReportUploadFlags[userKey];
   delete userPendingBudgetEdit[userKey];
   delete userPendingEmailEdit[userKey];
-  delete userPendingReportFinishComment[userKey];
   delete userSelectedCorrectionMeasurement[userKey];
   delete userCorrectionList[userKey];
   delete userPendingCorrectionUpload[userKey];
@@ -3167,15 +3164,15 @@ async function findConductMeasurementTasks(engineerName) {
 function formatConductMeasurementLine(item, index) {
   return (
     `${index + 1}. ` +
-    `Дата замера: ${item.measure_date || "—"}; ` +
-    `Адрес замера: ${mono(item.address)}; ` +
-    `Ответственный менеджер: ${item.manager_name || "—"}; ` +
-    `Бюджет: ${item.budget || "—"}; ` +
-    `Скидка ОП: ${item.discount || "—"}; ` +
-    `Продукт: ${item.product || "—"}; ` +
-    `Имя клиента: ${item.contact_name || "—"}; ` +
-    `№ телефона (-ов) клиента: ${mono(item.contact_phones)}; ` +
-    `№ договора: ${item.contract_number || "—"}; ` +
+    `Дата замера: ${mdValue(item.measure_date)}; ` +
+    `Адрес замера: ${monoAddress(item.address)}; ` +
+    `Ответственный менеджер: ${mdValue(item.manager_name)}; ` +
+    `Бюджет: ${mdValue(item.budget)}; ` +
+    `Скидка ОП: ${mdValue(item.discount)}; ` +
+    `Продукт: ${mdValue(item.product)}; ` +
+    `Имя клиента: ${mdValue(item.contact_name)}; ` +
+    `№ телефона (-ов) клиента: ${mdValue(item.contact_phones)}; ` +
+    `№ договора: ${mdValue(item.contract_number)}; ` +
     `Ссылка на сделку: ${item.lead_link}\n\n`
   );
 }
@@ -3399,6 +3396,17 @@ function mono(value) {
   return value || "—";
 }
 
+// Адрес моноширинным текстом в списках задач (сообщение отправляется с
+// markdown: true). Спецсимволы разметки в самом адресе обезвреживаются.
+function monoAddress(value) {
+  return `\`${sanitizeForMarkdown(value || "—")}\``;
+}
+
+// Значение из amoCRM для строки списка, которая отправляется с markdown: true.
+function mdValue(value) {
+  return sanitizeForMarkdown(value || "—");
+}
+
 // Экранирование спецсимволов Markdown-разметки amoMessenger в значениях
 // из amoCRM (комментарии, имена, адреса и т.п.) — экранирования обратным
 // слэшем эта разметка не поддерживает ("\" остаётся в тексте как есть),
@@ -3546,7 +3554,7 @@ async function runMeasurementSearchAndPresent(send, {
         (item) => item.contract_number || `Задача ${item.task_id}`
       );
 
-      await send(message, buttons);
+      await send(message, buttons, { markdown: true });
 
           shouldFinish = false;
     }
@@ -3765,28 +3773,6 @@ async function buildReportNoteText(folders, flags) {
 }
 
 // ------------------------------------------------------------
-// ЗАПРОС РЕЗУЛЬТАТА ОТЧЕТА (кнопка "Завершить отчет" на шаге замерного
-// листа или на шаге видео) — прежде чем завершить задачу, спрашиваем
-// комментарий и сохраняем его в сделку примечанием.
-// ------------------------------------------------------------
-
-async function startReportFinishComment(
-  send,
-  userKey,
-  leadId,
-  reportTaskId,
-  contractNumber
-) {
-  userPendingReportFinishComment[userKey] = {
-    lead_id: leadId,
-    report_task_id: reportTaskId,
-    contract_number: contractNumber
-  };
-
-  await send("Укажите результат отчета");
-}
-
-// ------------------------------------------------------------
 // ЗАВЕРШЕНИЕ ОТЧЕТА (кнопка "Завершить отчет" на шаге замерного листа
 // или на шаге видео)
 // ------------------------------------------------------------
@@ -3822,6 +3808,11 @@ async function finishReportFlow(
     return;
   }
 
+  await send(
+    "Задача в amoCRM закрыта с результатом \"Отчет загружен\".\n" +
+      `Ссылка на сделку: https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${leadId}`
+  );
+
   const flags = userReportUploadFlags[userKey];
 
   try {
@@ -3832,7 +3823,8 @@ async function finishReportFlow(
 
       const noteText = await buildReportNoteText(folders, flags);
 
-      await addLeadNote(leadId, noteText);
+      // Без закрепления: закреплённым в сделке остаётся не это примечание.
+      await addLeadNote(leadId, noteText, { pin: false });
     }
   } catch (error) {
     console.error(
@@ -4598,15 +4590,15 @@ function formatCorrectionLine(
 ) {
   return (
     `${index + 1}. ` +
-    `Дата замера: ${item.measure_date || "—"}; ` +
-    `Адрес замера: ${mono(item.address)}; ` +
-    `Ответственный менеджер: ${item.manager_name || "—"}; ` +
-    `Бюджет: ${item.budget || "—"}; ` +
-    `Продукт: ${item.product || "—"}; ` +
-    `Имя клиента: ${item.contact_name || "—"}; ` +
-    `№ телефона клиента: ${mono(item.contact_phones)}; ` +
-    `№ договора: ${item.contract_number || "—"}; ` +
-    `[Бот] Не принято: ${item.bot_not_accepted || "—"}; ` +
+    `Дата замера: ${mdValue(item.measure_date)}; ` +
+    `Адрес замера: ${monoAddress(item.address)}; ` +
+    `Ответственный менеджер: ${mdValue(item.manager_name)}; ` +
+    `Бюджет: ${mdValue(item.budget)}; ` +
+    `Продукт: ${mdValue(item.product)}; ` +
+    `Имя клиента: ${mdValue(item.contact_name)}; ` +
+    `№ телефона клиента: ${mdValue(item.contact_phones)}; ` +
+    `№ договора: ${mdValue(item.contract_number)}; ` +
+    `[Бот] Не принято: ${mdValue(item.bot_not_accepted)}; ` +
     `Ссылка на сделку: ${item.lead_link}\n\n`
   );
 }
@@ -4783,7 +4775,8 @@ async function searchAndPresentCorrections(
 
   await send(
     message,
-    buttons
+    buttons,
+    { markdown: true }
   );
 
   return false;
@@ -4795,13 +4788,13 @@ async function searchAndPresentCorrections(
 function formatMeasurementLine(item, index) {
   return (
     `${index + 1}. ` +
-    `№ договора: ${item.contract_number || "—"}; ` +
-    `Дата замера: ${item.measure_date || "—"}; ` +
-    `Время замера: ${item.measure_time || "—"}; ` +
-    `Адрес замера: ${mono(item.address)}; ` +
-    `Продукт: ${item.product || "—"}; ` +
-    `Имя контакта: ${item.contact_name || "—"}; ` +
-    `№ телефона (-ов) контакта: ${mono(item.contact_phones)}; ` +
+    `№ договора: ${mdValue(item.contract_number)}; ` +
+    `Дата замера: ${mdValue(item.measure_date)}; ` +
+    `Время замера: ${mdValue(item.measure_time)}; ` +
+    `Адрес замера: ${monoAddress(item.address)}; ` +
+    `Продукт: ${mdValue(item.product)}; ` +
+    `Имя контакта: ${mdValue(item.contact_name)}; ` +
+    `№ телефона (-ов) контакта: ${mdValue(item.contact_phones)}; ` +
     `Ссылка на сделку: ${item.lead_link}\n\n`
   );
 }
@@ -4900,7 +4893,8 @@ async function processUserMessage({
 
     await send(
       lastBotMessageForGuard.text,
-      lastBotMessageForGuard.buttons
+      lastBotMessageForGuard.buttons,
+      lastBotMessageForGuard.options || undefined
     );
 
     return;
@@ -5084,67 +5078,6 @@ async function processUserMessage({
       userKey,
       thinkingLeadId,
       thinkingContractNumber
-    );
-
-    return;
-  }
-
-  // ------------------------------------------------------
-  // ОЖИДАЕМ РЕЗУЛЬТАТ ОТЧЕТА (после кнопки "Завершить отчет")
-  // ------------------------------------------------------
-
-  const pendingReportFinishComment =
-    userPendingReportFinishComment[userKey];
-
-  if (pendingReportFinishComment) {
-    const comment = trimmedText;
-
-    if (!comment) {
-      await send(
-        "Комментарий не может быть пустым. Укажите результат отчета"
-      );
-
-      return;
-    }
-
-    try {
-      await addLeadNote(
-        pendingReportFinishComment.lead_id,
-        comment
-      );
-    } catch (noteError) {
-      console.error(
-        "Не удалось добавить комментарий к сделке (результат отчета):",
-        noteError.message
-      );
-    }
-
-    try {
-      await updateLeadCustomFields(
-        pendingReportFinishComment.lead_id,
-        { [ENGINEER_COMMENT_FIELD_ID]: comment }
-      );
-    } catch (fieldError) {
-      console.error(
-        "Не удалось записать комментарий в поле \"Комментарий инженера\":",
-        fieldError.message
-      );
-    }
-
-    const reportFinishLeadId = pendingReportFinishComment.lead_id;
-    const reportFinishTaskId = pendingReportFinishComment.report_task_id;
-    const reportFinishContractNumber =
-      pendingReportFinishComment.contract_number;
-
-    delete userPendingReportFinishComment[userKey];
-
-    await finishReportFlow(
-      send,
-      finish,
-      userKey,
-      reportFinishLeadId,
-      reportFinishTaskId,
-      reportFinishContractNumber
     );
 
     return;
@@ -5711,8 +5644,9 @@ return;
 
       // isFinishReportButton === true
 
-      await startReportFinishComment(
+      await finishReportFlow(
         send,
+        finish,
         userKey,
         pendingMeasureSheet.lead_id,
         pendingMeasureSheet.report_task_id,
@@ -5927,8 +5861,9 @@ return;
         return;
       }
 
-      await startReportFinishComment(
+      await finishReportFlow(
         send,
+        finish,
         userKey,
         pendingVideo.lead_id,
         pendingVideo.report_task_id,
