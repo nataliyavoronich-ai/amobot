@@ -1,7 +1,7 @@
 // ============================================================
 // Сценарий «Создать счет» (PayKeeper) для бота инженеров.
 // Шаги: сумма → фамилия и имя клиента → телефон → e-mail → номер договора →
-// действие (отправить на e-mail / QR / ссылка). На каждом шаге есть кнопка «Назад».
+// действие (отправить на e-mail / QR). На каждом шаге есть кнопка «Назад».
 // Счёт в PayKeeper создаётся при выборе действия, а не раньше: так при
 // возврате «Назад» и правке данных не остаётся лишних счетов. E-mail клиента
 // спрашивается всегда, поэтому счёт создаётся один раз сразу с почтой.
@@ -12,8 +12,7 @@ const paykeeper = require("./paykeeper");
 const BACK = "Назад";
 const BTN_EMAIL = "Отправить на e-mail";
 const BTN_QR = "Создать QR";
-const BTN_LINK = "Создать ссылку на оплату";
-const ACTION_BUTTONS = [BTN_EMAIL, BTN_QR, BTN_LINK, BACK];
+const ACTION_BUTTONS = [BTN_EMAIL, BTN_QR, BACK];
 
 const STEPS = ["amount", "name", "phone", "email", "contract", "actions"];
 
@@ -136,7 +135,7 @@ async function doAction(ctx, flow, text) {
     return;
   }
 
-  if (text === BTN_LINK || text === BTN_QR) {
+  if (text === BTN_QR) {
     let invoice;
 
     try {
@@ -147,17 +146,13 @@ async function doAction(ctx, flow, text) {
       return;
     }
 
-    if (text === BTN_LINK) {
-      await send(`Ссылка на оплату (${money(flow.data.amount)}):\n${invoice.url}`, ACTION_BUTTONS);
-      return;
-    }
-
     try {
       const png = await makeQr(invoice.url);
 
       await sendImage(png, "qr-oplata.png");
-      await send(`QR-код для оплаты (${money(flow.data.amount)}). Ссылка на оплату:\n${invoice.url}`, ACTION_BUTTONS);
+      await send(`QR-код для оплаты счёта на ${money(flow.data.amount)}.`, ACTION_BUTTONS);
     } catch (error) {
+      // Запасной вариант, чтобы счёт можно было оплатить, даже если картинка не ушла.
       console.error("[Счёт] не удалось отправить QR:", error.message);
       await send(
         `⚠️ Не удалось отправить QR-код. Ссылка на оплату (${money(flow.data.amount)}):\n${invoice.url}`,

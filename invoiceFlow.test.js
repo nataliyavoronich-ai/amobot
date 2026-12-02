@@ -86,19 +86,21 @@ async function say(env, text) {
   r = await say(env, "ДГ12/2026");
   assert.ok(r.text.includes("Оплата по договору ДГ12/2026"));
   assert.ok(r.text.includes("E-mail: client@mail.ru"));
-  assert.deepStrictEqual(r.buttons, ["Отправить на e-mail", "Создать QR", "Создать ссылку на оплату", "Назад"]);
+  assert.deepStrictEqual(r.buttons, ["Отправить на e-mail", "Создать QR", "Назад"]);
   assert.strictEqual(calls.length, 0, "счёт создаётся только при выборе действия");
 
-  // ссылка
+  // кнопки «Создать ссылку на оплату» больше нет
   r = await say(env, "Создать ссылку на оплату");
-  assert.ok(r.text.includes("https://pk.test/bill/1000/"));
+  assert.strictEqual(r.text, "Выберите действие кнопкой.");
+  assert.strictEqual(calls.length, 0);
+
+  // QR
+  r = await say(env, "Создать QR");
+  assert.ok(!r.text.includes("http"), "в обычном сообщении с QR ссылки нет");
   assert.strictEqual(calls[0][1].amount, 15000);
   assert.strictEqual(calls[0][1].phone, "+79991234567");
   assert.strictEqual(calls[0][1].contract, "ДГ12/2026");
   assert.strictEqual(calls[0][1].clientName, "Иванов Иван");
-
-  // QR на тот же счёт (без повторного создания)
-  r = await say(env, "Создать QR");
   assert.strictEqual(calls.filter((c) => c[0] === "create").length, 1);
   assert.strictEqual(env.images.length, 1);
   assert.ok(env.images[0].size > 500);
@@ -117,7 +119,7 @@ async function say(env, text) {
   r = await say(env, "55");
   assert.ok(r.text.includes("Договор: 55"));
   failCreate = true;
-  r = await say(env, "Создать ссылку на оплату");
+  r = await say(env, "Создать QR");
   assert.ok(r.text.startsWith("❌ Не удалось создать счёт"));
   failCreate = false;
 
