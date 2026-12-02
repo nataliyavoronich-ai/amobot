@@ -6,6 +6,7 @@
 //   SMTP_USER      — логин (адрес почты, с которой уходят письма)
 //   SMTP_PASSWORD  — пароль
 //   SMTP_FROM      — необязательно: адрес/имя отправителя (по умолчанию SMTP_USER)
+//   SMTP_ALLOW_SELF_SIGNED — "1", если у почтового сервера самоподписанный сертификат
 // ============================================================
 
 function settings() {
@@ -30,6 +31,9 @@ function createTransport() {
     port: cfg.port,
     secure: cfg.port === 465, // 465 — SSL сразу; иначе STARTTLS
     auth: { user: cfg.user, pass: cfg.password },
+    // SMTP_ALLOW_SELF_SIGNED=1 — почтовый сервер с самоподписанным сертификатом
+    // (по умолчанию сертификат проверяется строго).
+    tls: { rejectUnauthorized: process.env.SMTP_ALLOW_SELF_SIGNED !== "1" },
     connectionTimeout: 20000,
     greetingTimeout: 20000,
     socketTimeout: 30000
