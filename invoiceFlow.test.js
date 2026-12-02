@@ -22,6 +22,21 @@ require.cache[require.resolve("./paykeeper")] = {
   }
 };
 
+const mails = [];
+let failMail = false;
+
+require.cache[require.resolve("./mailer")] = {
+  id: path.resolve("./mailer.js"),
+  filename: path.resolve("./mailer.js"),
+  loaded: true,
+  exports: {
+    sendMail: async (mail) => {
+      if (failMail) throw new Error("SMTP тест-ошибка");
+      mails.push(mail);
+    }
+  }
+};
+
 const flow = require("./invoiceFlow");
 
 function makeEnv() {
@@ -86,17 +101,17 @@ async function say(env, text) {
   r = await say(env, "ДГ12/2026");
   assert.ok(r.text.includes("Оплата по договору ДГ12/2026"));
   assert.ok(r.text.includes("E-mail: client@mail.ru"));
-  assert.deepStrictEqual(r.buttons, ["Отправить на e-mail", "Создать QR", "Назад"]);
+  assert.deepStrictEqual(r.buttons, ["Отправить на e-mail", "Создать QR", "Отправить QR на e-mail", "Назад"]);
   assert.strictEqual(calls.length, 0, "счёт создаётся только при выборе действия");
 
-  // кнопки «Создать ссылку на оплату» больше нет
+  // отдельной кнопки-ссылки нет
   r = await say(env, "Создать ссылку на оплату");
   assert.strictEqual(r.text, "Выберите действие кнопкой.");
   assert.strictEqual(calls.length, 0);
 
-  // QR
+  // QR — со ссылкой на оплату в сообщении
   r = await say(env, "Создать QR");
-  assert.ok(!r.text.includes("http"), "в обычном сообщении с QR ссылки нет");
+  assert.ok(r.text.includes("Ссылка на оплату:\nhttps://pk.test/bill/1000/"));
   assert.strictEqual(calls[0][1].amount, 15000);
   assert.strictEqual(calls[0][1].phone, "+79991234567");
   assert.strictEqual(calls[0][1].contract, "ДГ12/2026");
@@ -104,6 +119,21 @@ async function say(env, text) {
   assert.strictEqual(calls.filter((c) => c[0] === "create").length, 1);
   assert.strictEqual(env.images.length, 1);
   assert.ok(env.images[0].size > 500);
+
+  // QR на e-mail: отдельное письмо, тема и вложение; счёт тот же
+  r = await say(env, "Отправить QR на e-mail");
+  assert.ok(r.text.includes("✅ QR отправлен на client@mail.ru"));
+  assert.strictEqual(mails.length, 1);
+  assert.strictEqual(mails[0].to, "client@mail.ru");
+  assert.strictEqual(mails[0].subject, "QR на оплату по договору ДГ12/2026");
+  assert.strictEqual(mails[0].attachments.length, 1);
+  assert.strictEqual(mails[0].attachments[0].contentType, "image/png");
+  assert.ok(mails[0].attachments[0].content.length > 500);
+  assert.strictEqual(calls.filter((c) => c[0] === "create").length, 1);
+  failMail = true;
+  r = await say(env, "Отправить QR на e-mail");
+  assert.ok(r.text.startsWith("❌ Не удалось отправить QR на e-mail"));
+  failMail = false;
 
   // e-mail: тот же счёт (всегда один), письмо уходит на введённую почту
   r = await say(env, "Отправить на e-mail");

@@ -1,18 +1,20 @@
 // ============================================================
 // Сценарий «Создать счет» (PayKeeper) для бота инженеров.
 // Шаги: сумма → фамилия и имя клиента → телефон → e-mail → номер договора →
-// действие (отправить на e-mail / QR). На каждом шаге есть кнопка «Назад».
+// действие (отправить счёт на e-mail / QR / QR на e-mail). На каждом шаге есть кнопка «Назад».
 // Счёт в PayKeeper создаётся при выборе действия, а не раньше: так при
 // возврате «Назад» и правке данных не остаётся лишних счетов. E-mail клиента
 // спрашивается всегда, поэтому счёт создаётся один раз сразу с почтой.
 // ============================================================
 
 const paykeeper = require("./paykeeper");
+const mailer = require("./mailer");
 
 const BACK = "Назад";
 const BTN_EMAIL = "Отправить на e-mail";
 const BTN_QR = "Создать QR";
-const ACTION_BUTTONS = [BTN_EMAIL, BTN_QR, BACK];
+const BTN_QR_EMAIL = "Отправить QR на e-mail";
+const ACTION_BUTTONS = [BTN_EMAIL, BTN_QR, BTN_QR_EMAIL, BACK];
 
 const STEPS = ["amount", "name", "phone", "email", "contract", "actions"];
 
@@ -150,9 +152,8 @@ async function doAction(ctx, flow, text) {
       const png = await makeQr(invoice.url);
 
       await sendImage(png, "qr-oplata.png");
-      await send(`QR-код для оплаты счёта на ${money(flow.data.amount)}.`, ACTION_BUTTONS);
+      await send(`QR-код для оплаты (${money(flow.data.amount)}). Ссылка на оплату:\n${invoice.url}`, ACTION_BUTTONS);
     } catch (error) {
-      // Запасной вариант, чтобы счёт можно было оплатить, даже если картинка не ушла.
       console.error("[Счёт] не удалось отправить QR:", error.message);
       await send(
         `⚠️ Не удалось отправить QR-код. Ссылка на оплату (${money(flow.data.amount)}):\n${invoice.url}`,
@@ -163,7 +164,38 @@ async function doAction(ctx, flow, text) {
     return;
   }
 
+  if (text === BTN_QR_EMAIL) {
+    await sendQrByEmail(ctx, flow);
+    return;
+  }
+
   await send("Выберите действие кнопкой.", ACTION_BUTTONS);
+}
+
+// Отдельное письмо клиенту: тема «QR на оплату по договору {номер}», во вложении картинка QR.
+async function sendQrByEmail(ctx, flow) {
+  const { send } = ctx;
+  const d = flow.data;
+
+  try {
+    const invoice = await ensureInvoice(flow);
+    const png = await makeQr(invoice.url);
+
+    await mailer.sendMail({
+      to: d.email,
+      subject: `QR на оплату по договору ${d.contract}`,
+      text:
+        `Здравствуйте!\n\nВо вложении QR-код для оплаты по договору ${d.contract} на сумму ${money(d.amount)}.\n` +
+        "Наведите камеру телефона на QR-код или отсканируйте его в приложении банка.",
+      attachments: [{ filename: "qr-oplata.png", content: png, contentType: "image/png" }]
+    });
+
+    console.log(`[Счёт] QR по договору ${d.contract} отправлен на почту клиента`);
+    await send(`✅ QR отправлен на ${d.email}.`, ACTION_BUTTONS);
+  } catch (error) {
+    console.error("[Счёт] ошибка отправки QR на e-mail:", error.message);
+    await send(`❌ Не удалось отправить QR на e-mail: ${error.message}`, ACTION_BUTTONS);
+  }
 }
 
 async function sendByEmail(ctx, flow) {
