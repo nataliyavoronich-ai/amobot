@@ -5,6 +5,7 @@ const designerBot = require("./designerBot");
 const invoiceFlow = require("./invoiceFlow");
 const projectCheck = require("./projectCheck");
 const sendProject = require("./sendProject");
+const approveProject = require("./approveProject");
 // Бот производства больше не require'ится здесь — он отдельный процесс,
 // см. productionBotServer.js.
 
@@ -150,6 +151,7 @@ const MAIN_MENU_BUTTONS = [
   "Внести правки",
   "Проверить проект",
   "Отправить проект",
+  "Согласовать проект",
   "Создать счет"
 ];
 
@@ -554,6 +556,7 @@ function resetUserState(userKey) {
   invoiceFlow.reset(userKey);
   projectCheck.reset(userKey);
   sendProject.reset(userKey);
+  approveProject.reset(userKey);
 }
 
 // Кэш имён пользователей amoCRM (для поля "Ответственный менеджер"), чтобы не запрашивать одного и того же пользователя много раз подряд.
@@ -5038,6 +5041,32 @@ async function processUserMessage({
 
   if (
     await sendProject.handle({
+      ctx: projectCheckContext,
+      userKey,
+      text: trimmedText,
+      send
+    })
+  ) {
+    return;
+  }
+
+  // ------------------------------------------------------
+  // СОГЛАСОВАТЬ ПРОЕКТ (задачи «Согласуй проект»)
+  // ------------------------------------------------------
+
+  if (trimmedText === approveProject.BUTTON_TEXT) {
+    resetUserState(userKey);
+    await approveProject.start({
+      ctx: projectCheckContext,
+      userKey,
+      engineerName: currentEngineerName,
+      send
+    });
+    return;
+  }
+
+  if (
+    await approveProject.handle({
       ctx: projectCheckContext,
       userKey,
       text: trimmedText,
