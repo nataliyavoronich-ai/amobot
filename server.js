@@ -4835,7 +4835,6 @@ const projectCheckContext = {
   getUserName,
   leadBelongsToEngineer,
   loadAllTasksPaginated,
-  todayMoscowEndUnix,
   senseiCompleteTask,
   addLeadNote,
   waitForTaskOfType,

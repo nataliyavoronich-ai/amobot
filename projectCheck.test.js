@@ -14,7 +14,7 @@ function resetWorld() {
   notes.length = 0;
   tasks = [
     { id: 1, entity_id: 101, entity_type: "leads", task_type_id: 1874556, is_completed: false, complete_till: 1 },
-    { id: 2, entity_id: 102, entity_type: "leads", task_type_id: 1874556, is_completed: false, complete_till: 1 },
+    { id: 2, entity_id: 102, entity_type: "leads", task_type_id: 1874556, is_completed: false, complete_till: 4102444800 }, // срок в 2100 году
     { id: 3, entity_id: 103, entity_type: "leads", task_type_id: 1874556, is_completed: false, complete_till: 1 } // чужая сделка
   ];
   leads = {
@@ -42,10 +42,10 @@ const ctx = {
   formatDateFieldValue: () => "01.12.2026",
   getUserName: async () => "Менеджер М.",
   leadBelongsToEngineer: (lead, name) => lead.owner === name,
-  todayMoscowEndUnix: () => 9999999999,
   loadAllTasksPaginated: async (filter) => {
     assert.strictEqual(filter["filter[task_type][0]"], 1874556);
     assert.strictEqual(filter["filter[is_completed]"], 0);
+    assert.ok(!Object.keys(filter).some((key) => key.includes("complete_till")), "срок задачи не ограничивается");
     return tasks;
   },
   senseiCompleteTask: async (leadId, taskId, caption) => {

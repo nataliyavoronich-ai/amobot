@@ -152,14 +152,12 @@ async function loadItem(ctx, task) {
 }
 
 // Задачи «Контроль пр-ка» текущего инженера (сделка закреплена за ним, как и в
-// остальных сценариях бота); срок — до конца сегодняшнего дня, просроченные тоже.
+// остальных сценариях бота); срок задачи не важен — показываются все открытые.
 async function findItems(ctx, engineerName) {
-  const toUnix = ctx.todayMoscowEndUnix();
   const tasks = await ctx.loadAllTasksPaginated(
     {
       "filter[task_type][0]": TASK_TYPE_CONTROL,
-      "filter[is_completed]": 0,
-      "filter[complete_till][to]": toUnix
+      "filter[is_completed]": 0
     },
     { verbose: false, errorLabel: "project-check" }
   );
@@ -171,8 +169,7 @@ async function findItems(ctx, engineerName) {
       !task.entity_id ||
       task.entity_type !== "leads" ||
       Number(task.task_type_id) !== TASK_TYPE_CONTROL ||
-      task.is_completed !== false ||
-      Number(task.complete_till || 0) > toUnix
+      task.is_completed !== false
     ) {
       continue;
     }
