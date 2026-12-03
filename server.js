@@ -3,6 +3,7 @@ const axios = require("axios");
 const crypto = require("crypto");
 const designerBot = require("./designerBot");
 const invoiceFlow = require("./invoiceFlow");
+const projectCheck = require("./projectCheck");
 // Бот производства больше не require'ится здесь — он отдельный процесс,
 // см. productionBotServer.js.
 
@@ -146,6 +147,7 @@ const MAIN_MENU_BUTTONS = [
   "Провести замер",
   "Загрузить фотоотчет",
   "Внести правки",
+  "Проверить проект",
   "Создать счет"
 ];
 
@@ -548,6 +550,7 @@ function resetUserState(userKey) {
   delete userCorrectionUploadQueue[userKey];
   delete userPendingCorrectionComment[userKey];
   invoiceFlow.reset(userKey);
+  projectCheck.reset(userKey);
 }
 
 // Кэш имён пользователей amoCRM (для поля "Ответственный менеджер"), чтобы не запрашивать одного и того же пользователя много раз подряд.
@@ -4813,6 +4816,33 @@ async function searchAndPresentMeasurements(send, engineerName) {
 // ОБРАБОТКА ТЕКСТА/КНОПКИ ОТ ПОЛЬЗОВАТЕЛЯ
 // ============================================================
 
+// Зависимости сценария «Проверить проект» (projectCheck.js).
+const projectCheckContext = {
+  AMOCRM_SUBDOMAIN,
+  FIELD: {
+    MEASURE_DATE: MEASURE_DATE_FIELD_ID,
+    ADDRESS: ADDRESS_FIELD_ID,
+    DISCOUNT: DISCOUNT_FIELD_ID,
+    PRODUCT: PRODUCT_FIELD_ID,
+    CONTRACT_NUMBER: CONTRACT_NUMBER_FIELD_ID
+  },
+  getLead,
+  getContact,
+  getMainContactId,
+  getContactPhones,
+  getFieldValueJoined,
+  formatDateFieldValue,
+  getUserName,
+  leadBelongsToEngineer,
+  loadAllTasksPaginated,
+  todayMoscowEndUnix,
+  senseiCompleteTask,
+  addLeadNote,
+  waitForTaskOfType,
+  sanitizeForMarkdown,
+  showMainMenu: (send) => send(MAIN_MENU_TEXT, MAIN_MENU_BUTTONS)
+};
+
 async function processUserMessage({
   text,
   userKey,
@@ -4907,6 +4937,32 @@ async function processUserMessage({
   if (trimmedText === invoiceFlow.BUTTON_TEXT) {
     resetUserState(userKey);
     await invoiceFlow.start(userKey, send);
+    return;
+  }
+
+  // ------------------------------------------------------
+  // ПРОВЕРИТЬ ПРОЕКТ (задачи «Контроль пр-ка»)
+  // ------------------------------------------------------
+
+  if (trimmedText === projectCheck.BUTTON_TEXT) {
+    resetUserState(userKey);
+    await projectCheck.start({
+      ctx: projectCheckContext,
+      userKey,
+      engineerName: currentEngineerName,
+      send
+    });
+    return;
+  }
+
+  if (
+    await projectCheck.handle({
+      ctx: projectCheckContext,
+      userKey,
+      text: trimmedText,
+      send
+    })
+  ) {
     return;
   }
 
