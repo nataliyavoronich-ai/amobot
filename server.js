@@ -3442,11 +3442,32 @@ function parseTaggedButton(text, label) {
   return match ? match[1] : null;
 }
 
+// Ссылка на Яндекс Карты с адресом клиента: на телефоне открывается в приложении
+// «Яндекс Карты» (если оно установлено), иначе в браузере. Спецсимволы Markdown
+// в адресе кодируются, чтобы не ломать разметку сообщения.
+function yandexMapsLink(address) {
+  const text = String(address || "").trim();
+
+  if (!text) {
+    return "";
+  }
+
+  const encoded = encodeURIComponent(text).replace(
+    /[!'()*~]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  ).replace(/_/g, "%5F");
+
+  return `https://yandex.ru/maps/?text=${encoded}`;
+}
+
 function formatMeasurementDetail(item) {
+  const mapsLink = yandexMapsLink(item.address);
+
   return (
     `${mdField("Дата замера", item.measure_date)}\n` +
     `${mdField("Время замера", item.measure_time)}\n` +
     `${mdMonoField("Адрес замера", item.address)}\n` +
+    (mapsLink ? `${mdLink("Ссылка на карту", mapsLink)}\n` : "") +
     `${mdField("Продукт", item.product)}\n` +
     `${mdField("Имя контакта", item.contact_name)}\n` +
     `${mdField("№ телефона (-ов) контакта", item.contact_phones)}\n` +
