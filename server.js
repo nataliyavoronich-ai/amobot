@@ -3046,6 +3046,7 @@ const belongs =
         engineerName,
       lead_link:
         `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${task.entity_id}`,
+      remeasure: hasRemeasureTag(lead),
       contract_number:
         getFieldValueJoined(lead, CONTRACT_NUMBER_FIELD_ID),
       measure_date:
@@ -3147,6 +3148,7 @@ async function findConductMeasurementTasks(engineerName) {
       lead_id: Number(task.entity_id),
       lead_link:
         `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${task.entity_id}`,
+      remeasure: hasRemeasureTag(lead),
       measure_date: formatDateFieldValue(lead, MEASURE_DATE_FIELD_ID),
       address: getFieldValueJoined(lead, ADDRESS_FIELD_ID),
       manager_name: managerName,
@@ -3170,6 +3172,7 @@ async function findConductMeasurementTasks(engineerName) {
 function formatConductMeasurementLine(item, index) {
   return (
     `${index + 1}. ` +
+    remeasureLinePrefix(item) +
     `Дата замера: ${mdValue(item.measure_date)}; ` +
     `Адрес замера: ${monoAddress(item.address)}; ` +
     `Ответственный менеджер: ${mdValue(item.manager_name)}; ` +
@@ -3210,6 +3213,7 @@ function mdLink(label, url) {
 
 function formatConductMeasurementDetail(item) {
   return (
+    remeasureCardPrefix(item) +
     `${mdField("Дата замера", item.measure_date)}\n` +
     `${mdMonoField("Адрес замера", item.address)}\n` +
     `${mdField("Ответственный менеджер", item.manager_name)}\n` +
@@ -3289,6 +3293,7 @@ async function findReportMeasurementTasks(engineerName) {
       lead_id: Number(task.entity_id),
       lead_link:
         `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${task.entity_id}`,
+      remeasure: hasRemeasureTag(lead),
       measure_date: formatDateFieldValue(lead, MEASURE_DATE_FIELD_ID),
       address: getFieldValueJoined(lead, ADDRESS_FIELD_ID),
       manager_name: managerName,
@@ -3445,6 +3450,25 @@ function parseTaggedButton(text, label) {
   return match ? match[1] : null;
 }
 
+// Тег «перезамер» в сделке (amoCRM отдаёт теги в _embedded.tags).
+const REMEASURE_TAG = "перезамер";
+const REMEASURE_MARK = "❗️ПЕРЕЗАМЕР";
+
+function hasRemeasureTag(lead) {
+  const tags = lead && lead._embedded && Array.isArray(lead._embedded.tags) ? lead._embedded.tags : [];
+
+  return tags.some((tag) => String((tag && tag.name) || "").trim().toLowerCase() === REMEASURE_TAG);
+}
+
+// Для списков: «❗️ПЕРЕЗАМЕР » перед описанием; для карточек: отдельная строка сверху.
+function remeasureLinePrefix(item) {
+  return item && item.remeasure ? REMEASURE_MARK + " " : "";
+}
+
+function remeasureCardPrefix(item) {
+  return item && item.remeasure ? REMEASURE_MARK + String.fromCharCode(10) : "";
+}
+
 // Ссылка на Яндекс Карты с адресом клиента: на телефоне открывается в приложении
 // «Яндекс Карты» (если оно установлено), иначе в браузере. Спецсимволы Markdown
 // в адресе кодируются, чтобы не ломать разметку сообщения.
@@ -3467,6 +3491,7 @@ function formatMeasurementDetail(item) {
   const mapsLink = yandexMapsLink(item.address);
 
   return (
+    remeasureCardPrefix(item) +
     `${mdField("Дата замера", item.measure_date)}\n` +
     `${mdField("Время замера", item.measure_time)}\n` +
     `${mdMonoField("Адрес замера", item.address)}\n` +
@@ -4556,6 +4581,7 @@ async function findCorrectionTasks(engineerName) {
 
       lead_link:
         `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${task.entity_id}`,
+      remeasure: hasRemeasureTag(lead),
 
       measure_date:
         formatDateFieldValue(
@@ -4617,6 +4643,7 @@ function formatCorrectionLine(
 ) {
   return (
     `${index + 1}. ` +
+    remeasureLinePrefix(item) +
     `Дата замера: ${mdValue(item.measure_date)}; ` +
     `Адрес замера: ${monoAddress(item.address)}; ` +
     `Ответственный менеджер: ${mdValue(item.manager_name)}; ` +
@@ -4632,6 +4659,7 @@ function formatCorrectionLine(
 
 function formatCorrectionDetail(item) {
   return (
+    remeasureCardPrefix(item) +
     `${mdField("Дата замера", item.measure_date)}\n` +
     `${mdMonoField("Адрес замера", item.address)}\n` +
     `${mdField("Ответственный менеджер", item.manager_name)}\n` +
@@ -4817,6 +4845,7 @@ function formatMeasurementLine(item, index) {
 
   return (
     `${index + 1}. ` +
+    remeasureLinePrefix(item) +
     `№ договора: ${mdValue(item.contract_number)}; ` +
     `Дата замера: ${mdValue(item.measure_date)}; ` +
     `Время замера: ${mdValue(item.measure_time)}; ` +
