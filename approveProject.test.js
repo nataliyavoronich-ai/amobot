@@ -96,7 +96,7 @@ const CLOSED = (result, id) => `Задача amoCRM закрыта с резул
   r = await say(env, "не то");
   assert.strictEqual(r.text, "Выберите сделку кнопкой.");
   r = await say(env, "А/1");
-  assert.ok(r.text.startsWith("Отправить клиенту проект?\n"));
+  assert.ok(r.text.startsWith("Согласовать проект?\n"));
   assert.ok(r.text.includes("*Ссылка на проект:* https://disk.test/project-301.pdf"));
   const CARD = ["Проект согласован", "Вернуться к отправке", "Думает", "Нужны правки в проект", "Категорический отказ"];
   assert.deepStrictEqual(r.buttons, CARD);

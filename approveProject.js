@@ -41,7 +41,8 @@ const COMMENT_PROMPT = {
   [BTN.REFUSE]: "Укажите комментарий для менеджера"
 };
 
-const SEND_QUESTION = "Отправить клиенту проект?";
+const CARD_QUESTION = "Согласовать проект?"; // карточка выбранной сделки
+const SEND_QUESTION = "Отправить клиенту проект?"; // после «Вернуться к отправке»
 
 const states = new Map();
 
@@ -169,7 +170,7 @@ async function handle({ ctx, userKey, text, send }) {
     state.step = "card";
     state.selected = item;
     state.commentNoteDone = false;
-    await send(`${SEND_QUESTION}\n${formatCard(createFormat(ctx), item)}`, CARD_BUTTONS, { markdown: true });
+    await send(`${CARD_QUESTION}\n${formatCard(createFormat(ctx), item)}`, CARD_BUTTONS, { markdown: true });
     return true;
   }
 
