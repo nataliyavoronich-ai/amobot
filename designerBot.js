@@ -2031,29 +2031,33 @@ async function saveSeenTaskIds(ctx) {
   }
 }
 
-function formatNewTaskNotification(name, items) {
+// Уведомление о новой задаче — с Markdown-разметкой (отправляется с
+// options.markdown = true): жирные «новую»/тип задачи, адрес моноширинным,
+// «📌 Отчеты и проекты» — гиперссылкой.
+function formatNewTaskNotification(ctx, name, items) {
+  const safe = (value) => ctx.sanitizeForMarkdown(value);
   const header =
     items.length === 1
-      ? `${name}, Вам необходимо выполнить новую задачу:\n\n`
-      : `${name}, Вам необходимо выполнить новые задачи:\n\n`;
+      ? `🔔 ${safe(name)}, Вам необходимо выполнить **новую** задачу:`
+      : `🔔 ${safe(name)}, Вам необходимо выполнить **новые** задачи:`;
 
   const lines = items.map(({ item, label }, index) => {
     const parts = [];
 
-    if (item.engineer) parts.push(item.engineer);
-    if (item.contract_number) parts.push(item.contract_number);
-    if (item.product) parts.push(item.product);
-    if (item.budget) parts.push(item.budget);
-    if (item.address) parts.push(item.address);
-    if (item.reports_link) parts.push(`Отчеты и проекты: ${item.reports_link}`);
+    if (item.engineer) parts.push(safe(item.engineer));
+    if (item.contract_number) parts.push(safe(item.contract_number));
+    if (item.product) parts.push(safe(item.product));
+    if (item.budget) parts.push(safe(item.budget));
+    if (item.address) parts.push("`" + safe(item.address) + "`");
+    if (item.reports_link) parts.push(`📌 [Отчеты и проекты](${item.reports_link})`);
     parts.push(item.lead_link);
 
     const prefix = items.length > 1 ? `${index + 1}. ` : "";
 
-    return `${prefix}${label}: ${parts.join(", ")}`;
+    return `${prefix}**${safe(label)}**: ${parts.join(", ")}`;
   });
 
-  return header + lines.join("\n");
+  return header + BLANK_LINE + lines.join(BLANK_LINE);
 }
 
 async function pollNewTasks(ctx) {
@@ -2116,7 +2120,7 @@ async function pollNewTasks(ctx) {
     const { name, items } = toNotify[directId];
 
     try {
-      await sendProjectDirectMessage(ctx, directId, formatNewTaskNotification(name, items));
+      await sendProjectDirectMessage(ctx, directId, formatNewTaskNotification(ctx, name, items), null, { markdown: true });
 
       console.log(
         `[Бот проектировщиков] Уведомление о новой задаче отправлено: ${name} (задач: ${items.length}).`
