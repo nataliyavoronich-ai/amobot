@@ -714,12 +714,12 @@ function formatDesignerListLine(ctx, item, index) {
 
   if (typeConfig) parts.push(`Тип задачи: **${ctx.sanitizeForMarkdown(typeConfig.label)}**`);
 
-  if (item.engineer) parts.push(`Инженер: ${item.engineer}`);
-  if (item.contract_number) parts.push(`№ Дог/Зам. листа: ${item.contract_number}`);
-  if (item.product) parts.push(`Продукт: ${item.product}`);
-  if (item.budget) parts.push(`Бюджет сделки: ${item.budget}`);
-  if (item.address) parts.push(`Адрес объекта: ${item.address}`);
-  if (item.reports_link) parts.push(`Отчеты и проекты: ${item.reports_link}`);
+  if (item.engineer) parts.push(`Инженер: ${ctx.sanitizeForMarkdown(item.engineer)}`);
+  if (item.contract_number) parts.push(`№ Дог/Зам. листа: ${ctx.sanitizeForMarkdown(item.contract_number)}`);
+  if (item.product) parts.push(`Продукт: ${ctx.sanitizeForMarkdown(item.product)}`);
+  if (item.budget) parts.push(`Бюджет сделки: ${ctx.sanitizeForMarkdown(item.budget)}`);
+  if (item.address) parts.push("Адрес объекта: `" + ctx.sanitizeForMarkdown(item.address) + "`");
+  if (item.reports_link) parts.push(`📌 [Отчеты и проекты](${item.reports_link})`);
 
   parts.push(`Ссылка на сделку: ${item.lead_link}`);
 
