@@ -153,10 +153,10 @@ async function loadItem(ctx, task) {
 
 // Задачи «Контроль пр-ка» текущего инженера (сделка закреплена за ним, как и в
 // остальных сценариях бота); срок задачи не важен — показываются все открытые.
-async function findItems(ctx, engineerName) {
+async function findItems(ctx, engineerName, taskTypeId = TASK_TYPE_CONTROL) {
   const tasks = await ctx.loadAllTasksPaginated(
     {
-      "filter[task_type][0]": TASK_TYPE_CONTROL,
+      "filter[task_type][0]": taskTypeId,
       "filter[is_completed]": 0
     },
     { verbose: false, errorLabel: "project-check" }
@@ -168,7 +168,7 @@ async function findItems(ctx, engineerName) {
     if (
       !task.entity_id ||
       task.entity_type !== "leads" ||
-      Number(task.task_type_id) !== TASK_TYPE_CONTROL ||
+      Number(task.task_type_id) !== Number(taskTypeId) ||
       task.is_completed !== false
     ) {
       continue;
@@ -416,6 +416,8 @@ async function handle({ ctx, userKey, text, send }) {
 }
 
 module.exports = {
+  // общие части для сценария «Отправить проект» (sendProject.js)
+  shared: { createFormat, formatLine, formatCard, findItems, dealLink, SEND_BUTTONS, SEND_RESULTS },
   start,
   handle,
   isActive,

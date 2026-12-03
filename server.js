@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const designerBot = require("./designerBot");
 const invoiceFlow = require("./invoiceFlow");
 const projectCheck = require("./projectCheck");
+const sendProject = require("./sendProject");
 // Бот производства больше не require'ится здесь — он отдельный процесс,
 // см. productionBotServer.js.
 
@@ -148,6 +149,7 @@ const MAIN_MENU_BUTTONS = [
   "Загрузить фотоотчет",
   "Внести правки",
   "Проверить проект",
+  "Отправить проект",
   "Создать счет"
 ];
 
@@ -551,6 +553,7 @@ function resetUserState(userKey) {
   delete userPendingCorrectionComment[userKey];
   invoiceFlow.reset(userKey);
   projectCheck.reset(userKey);
+  sendProject.reset(userKey);
 }
 
 // Кэш имён пользователей amoCRM (для поля "Ответственный менеджер"), чтобы не запрашивать одного и того же пользователя много раз подряд.
@@ -4980,6 +4983,32 @@ async function processUserMessage({
 
   if (
     await projectCheck.handle({
+      ctx: projectCheckContext,
+      userKey,
+      text: trimmedText,
+      send
+    })
+  ) {
+    return;
+  }
+
+  // ------------------------------------------------------
+  // ОТПРАВИТЬ ПРОЕКТ (задачи «Отправить проект»)
+  // ------------------------------------------------------
+
+  if (trimmedText === sendProject.BUTTON_TEXT) {
+    resetUserState(userKey);
+    await sendProject.start({
+      ctx: projectCheckContext,
+      userKey,
+      engineerName: currentEngineerName,
+      send
+    });
+    return;
+  }
+
+  if (
+    await sendProject.handle({
       ctx: projectCheckContext,
       userKey,
       text: trimmedText,
