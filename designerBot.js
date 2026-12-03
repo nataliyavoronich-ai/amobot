@@ -2045,6 +2045,7 @@ function formatNewTaskNotification(name, items) {
     if (item.product) parts.push(item.product);
     if (item.budget) parts.push(item.budget);
     if (item.address) parts.push(item.address);
+    if (item.reports_link) parts.push(`Отчеты и проекты: ${item.reports_link}`);
     parts.push(item.lead_link);
 
     const prefix = items.length > 1 ? `${index + 1}. ` : "";
