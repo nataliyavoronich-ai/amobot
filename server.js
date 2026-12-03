@@ -4810,12 +4810,15 @@ async function searchAndPresentCorrections(
 // ============================================================
 
 function formatMeasurementLine(item, index) {
+  const mapsLink = yandexMapsLink(item.address);
+
   return (
     `${index + 1}. ` +
     `№ договора: ${mdValue(item.contract_number)}; ` +
     `Дата замера: ${mdValue(item.measure_date)}; ` +
     `Время замера: ${mdValue(item.measure_time)}; ` +
     `Адрес замера: ${monoAddress(item.address)}; ` +
+    (mapsLink ? `[📍 Перейти на яндекс карты](${mapsLink}); ` : "") +
     `Продукт: ${mdValue(item.product)}; ` +
     `Имя контакта: ${mdValue(item.contact_name)}; ` +
     `№ телефона (-ов) контакта: ${mdValue(item.contact_phones)}; ` +
