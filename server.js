@@ -3467,7 +3467,7 @@ function formatMeasurementDetail(item) {
     `${mdField("Дата замера", item.measure_date)}\n` +
     `${mdField("Время замера", item.measure_time)}\n` +
     `${mdMonoField("Адрес замера", item.address)}\n` +
-    (mapsLink ? `${mdLink("Ссылка на карту", mapsLink)}\n` : "") +
+    (mapsLink ? `[📍 Перейти на яндекс карты](${mapsLink})\n` : "") +
     `${mdField("Продукт", item.product)}\n` +
     `${mdField("Имя контакта", item.contact_name)}\n` +
     `${mdField("№ телефона (-ов) контакта", item.contact_phones)}\n` +
