@@ -174,6 +174,18 @@ async function open(env) {
   await say(env, "Проект сделан верно");
   assert.ok(!env.out.some((m) => m.text.includes("Ожидаю следующую задачу")));
 
+  // --- статусы «Инженер отправил проект» (11363691 / 29294016): тоже есть кнопка субподряда ---
+  for (const statusId of [11363691, 29294016]) {
+    resetWorld();
+    leads[102].status_id = statusId;
+    env = makeEnv();
+    await open(env);
+    r = await say(env, "Д/2");
+    assert.deepStrictEqual(r.buttons, ["Проект сделан верно", "Проект верный, субподряд", "Нужны правки в проект", "Категорический отказ"]);
+    await say(env, "Проект верный, субподряд");
+    assert.deepStrictEqual(closed[0], [102, 2, "Проект сделан верно, отправить на субподряд"]);
+  }
+
   // --- нет задач ---
   resetWorld();
   tasks = [];

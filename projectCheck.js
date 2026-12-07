@@ -14,6 +14,10 @@ const TASK_TYPE_SEND_PROJECT = 1227333; // «Отправить проект»
 const PROJECT_LINK_FIELD_ID = 543250; // «Проект для согласования pdf» (текст)
 // «Отправлено на проектирование»: воронка металл / воронка дерево
 const SENT_TO_DESIGN_STATUS_IDS = [11870326, 14750986];
+// «Инженер отправил проект»: два статуса. В них, как и в «Отправлено на проектирование»,
+// показывается кнопка «Проект верный, субподряд».
+const ENGINEER_SENT_STATUS_IDS = [11363691, 29294016];
+const SUBCONTRACT_STATUS_IDS = [...SENT_TO_DESIGN_STATUS_IDS, ...ENGINEER_SENT_STATUS_IDS];
 
 const BTN = {
   OK: "Проект сделан верно",
@@ -58,6 +62,11 @@ function reset(userKey) {
 
 function isSentToDesign(statusId) {
   return SENT_TO_DESIGN_STATUS_IDS.includes(Number(statusId));
+}
+
+// Нужна ли кнопка «Проект верный, субподряд» для сделки в этом статусе.
+function canSubcontract(statusId) {
+  return SUBCONTRACT_STATUS_IDS.includes(Number(statusId));
 }
 
 // ---------- форматирование (сообщения отправляются с markdown: true) ----------
@@ -245,7 +254,7 @@ async function selectItem(ctx, state, item, send) {
 
   const buttons = [BTN.OK];
 
-  if (isSentToDesign(statusId)) {
+  if (canSubcontract(statusId)) {
     buttons.push(BTN.SUBCONTRACT);
   }
 
@@ -340,7 +349,7 @@ async function handle({ ctx, userKey, text, send }) {
     const item = state.selected;
     const allowed = [BTN.OK, BTN.FIX, BTN.REFUSE];
 
-    if (isSentToDesign(item.status_id)) {
+    if (canSubcontract(item.status_id)) {
       allowed.push(BTN.SUBCONTRACT);
     }
 
@@ -428,5 +437,6 @@ module.exports = {
   TASK_TYPE_CONTROL,
   TASK_TYPE_SEND_PROJECT,
   PROJECT_LINK_FIELD_ID,
-  SENT_TO_DESIGN_STATUS_IDS
+  SENT_TO_DESIGN_STATUS_IDS,
+  ENGINEER_SENT_STATUS_IDS
 };
