@@ -145,6 +145,26 @@ async function open(env) {
   );
   assert.ok(r.text.startsWith("📋 Найдены задачи"));
 
+  // «Категорический отказ» при выборе способа отправки: комментарий → примечание → закрытие задачи «Отправить проект»
+  resetWorld();
+  env = makeEnv();
+  await open(env);
+  await say(env, "М/1");
+  await say(env, "Проект сделан верно");
+  closed.length = 0;
+  r = await say(env, "Категорический отказ");
+  assert.strictEqual(r.text, "Укажите комментарий для менеджера");
+  assert.strictEqual(closed.length, 0);
+  failSensei = true;
+  r = await say(env, "Отказ клиента");
+  assert.ok(r.text.includes("Отправьте любое сообщение, чтобы повторить"));
+  failSensei = false;
+  const notesBefore = notes.length;
+  await say(env, "повтор");
+  assert.strictEqual(notes.length, notesBefore, "примечание при повторе не дублируется");
+  assert.deepStrictEqual(notes[notes.length - 1], [101, "Отказ клиента", { pin: false }]);
+  assert.deepStrictEqual(closed[0], [101, 777, "Категорический отказ"]);
+
   // --- задача «Отправить проект» не появилась ---
   resetWorld();
   waitResult = null;
@@ -161,10 +181,19 @@ async function open(env) {
   env = makeEnv();
   await open(env);
   await say(env, "Д/2");
-  await say(env, "Категорический отказ");
+  r = await say(env, "Категорический отказ");
+  // комментарий запрашивается ДО закрытия задачи
+  assert.strictEqual(r.text, "Укажите комментарий для менеджера");
+  assert.strictEqual(closed.length, 0, "до комментария задача не закрывается");
+  r = await say(env, "   ");
+  assert.ok(r.text.startsWith("Комментарий не может быть пустым"));
+  await say(env, "Клиент отказался");
+  assert.deepStrictEqual(notes[0], [102, "Клиент отказался", { pin: false }]);
   assert.deepStrictEqual(closed[0], [102, 2, "Категорический отказ"]);
   await say(env, "М/1");
   await say(env, "Категорический отказ");
+  await say(env, "Не подходит цена");
+  assert.deepStrictEqual(notes[1], [101, "Не подходит цена", { pin: false }]);
   assert.deepStrictEqual(closed[1], [101, 1, "Категорический отказ"]);
 
   resetWorld();

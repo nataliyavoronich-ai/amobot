@@ -8,7 +8,7 @@
 
 const projectCheck = require("./projectCheck");
 
-const { createFormat, formatLine, formatCard, findItems, dealLink, SEND_BUTTONS, SEND_RESULTS } = projectCheck.shared;
+const { createFormat, formatLine, formatCard, findItems, dealLink, SEND_BUTTONS, SEND_RESULTS, COMMENT_PROMPT, BTN } = projectCheck.shared;
 const TASK_TYPE_SEND_PROJECT = projectCheck.TASK_TYPE_SEND_PROJECT;
 
 const states = new Map();
@@ -94,6 +94,14 @@ async function handle({ ctx, userKey, text, send }) {
 
   // Шаги 6–9: результат → закрытие задачи в Sensei → сообщение → снова список.
   if (state.step === "card") {
+    // «Категорический отказ»: комментарий для менеджера → примечание → закрытие задачи.
+    if (input === BTN.REFUSE) {
+      state.step = "comment";
+      state.commentNoteDone = false;
+      await send(COMMENT_PROMPT[BTN.REFUSE]);
+      return true;
+    }
+
     const result = SEND_RESULTS[input];
 
     if (!result) {
@@ -111,6 +119,44 @@ async function handle({ ctx, userKey, text, send }) {
         "❌ Не удалось завершить задачу в Sensei. Подробности есть в логах. " +
           "Попробуйте ещё раз или обратитесь к администратору.",
         SEND_BUTTONS
+      );
+      return true;
+    }
+
+    await send(`Задача amoCRM закрыта с результатом "${result}". Ссылка на сделку: ${dealLink(ctx, item)}`);
+    await showList(ctx, userKey, state.engineerName, send);
+    return true;
+  }
+
+  // Комментарий к отказу → обычное (не закреплённое) примечание → закрытие задачи.
+  if (state.step === "comment") {
+    const item = state.selected;
+    const result = SEND_RESULTS[BTN.REFUSE];
+
+    if (!input) {
+      await send(`Комментарий не может быть пустым. ${COMMENT_PROMPT[BTN.REFUSE]}`);
+      return true;
+    }
+
+    // При повторе после ошибки Sensei примечание не дублируем.
+    if (!state.commentNoteDone) {
+      try {
+        await ctx.addLeadNote(item.lead_id, input, { pin: false });
+        state.commentNoteDone = true;
+      } catch (error) {
+        console.error("[Отправка проекта] не удалось добавить примечание:", error.message);
+        await send("❌ Не удалось сохранить комментарий в сделке. Отправьте комментарий ещё раз.");
+        return true;
+      }
+    }
+
+    try {
+      await ctx.senseiCompleteTask(item.lead_id, item.task_id, result);
+    } catch (error) {
+      console.error(`[Отправка проекта] ошибка закрытия задачи (${result}):`, error.message);
+      await send(
+        "❌ Не удалось завершить задачу в Sensei. Подробности есть в логах. " +
+          "Отправьте любое сообщение, чтобы повторить закрытие задачи."
       );
       return true;
     }

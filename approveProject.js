@@ -190,6 +190,8 @@ async function handle({ ctx, userKey, text, send }) {
     if (COMMENT_PROMPT[input]) {
       state.step = "comment";
       state.commentButton = input;
+      state.commentTaskId = state.selected.task_id;
+      state.commentAfter = "list";
       await send(COMMENT_PROMPT[input]);
       return true;
     }
@@ -207,6 +209,7 @@ async function handle({ ctx, userKey, text, send }) {
   // 6.4 / 6.5: комментарий → обычное (не закреплённое) примечание → закрытие задачи.
   if (state.step === "comment") {
     const item = state.selected;
+    const taskId = state.commentTaskId || item.task_id;
     const prompt = COMMENT_PROMPT[state.commentButton];
 
     if (!input) {
@@ -228,7 +231,7 @@ async function handle({ ctx, userKey, text, send }) {
 
     const result = RESULT[state.commentButton];
 
-    if (await closeTask(ctx, item, item.task_id, result, send)) {
+    if (await closeTask(ctx, item, taskId, result, send)) {
       await finish(ctx, userKey, state, result, send);
     } else {
       await send("Отправьте любое сообщение, чтобы повторить закрытие задачи.");
@@ -239,6 +242,16 @@ async function handle({ ctx, userKey, text, send }) {
 
   // После «Вернуться к отправке»: способ отправки → закрытие задачи «Отправить проект».
   if (state.step === "send") {
+    // «Категорический отказ»: комментарий для менеджера → примечание → закрытие задачи.
+    if (input === BTN.REFUSE) {
+      state.step = "comment";
+      state.commentButton = BTN.REFUSE;
+      state.commentTaskId = state.sendTaskId;
+      state.commentNoteDone = false;
+      await send(COMMENT_PROMPT[BTN.REFUSE]);
+      return true;
+    }
+
     const result = SEND_RESULTS[input];
 
     if (!result) {

@@ -171,6 +171,21 @@ const CLOSED = (result, id) => `Задача amoCRM закрыта с резул
   assert.ok(env.out.some((m) => m.text === CLOSED("Отправить шаблон WhatsApp", 301)));
   assert.ok(r.text.startsWith("📋 Найдены задачи на согласование проекта:"));
 
+  // «Категорический отказ» при выборе способа отправки: комментарий → примечание → закрытие «Отправить проект»
+  resetWorld();
+  env = makeEnv();
+  await open(env);
+  await say(env, "А/1");
+  await say(env, "Вернуться к отправке");
+  closed.length = 0;
+  r = await say(env, "Категорический отказ");
+  assert.strictEqual(r.text, "Укажите комментарий для менеджера");
+  assert.strictEqual(closed.length, 0, "до комментария задача не закрывается");
+  r = await say(env, "Клиент передумал");
+  assert.deepStrictEqual(notes[0], [301, "Клиент передумал", { pin: false }]);
+  assert.deepStrictEqual(closed[0], [301, 888, "Категорический отказ"]);
+  assert.ok(env.out.some((m) => m.text === CLOSED("Категорический отказ", 301)));
+
   // задача «Отправить проект» не появилась
   resetWorld();
   waitResult = null;

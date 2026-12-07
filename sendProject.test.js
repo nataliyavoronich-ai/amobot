@@ -3,6 +3,7 @@ const assert = require("assert");
 const sp = require("./sendProject");
 
 const closed = [];
+const notes = [];
 let tasks;
 let failSensei = false;
 const leads = {
@@ -13,6 +14,7 @@ const leads = {
 
 function resetWorld() {
   closed.length = 0;
+  notes.length = 0;
   failSensei = false;
   tasks = [
     { id: 11, entity_id: 201, entity_type: "leads", task_type_id: 1227333, is_completed: false, complete_till: 1 },
@@ -44,6 +46,7 @@ const ctx = {
     assert.ok(!Object.keys(filter).some((key) => key.includes("complete_till")));
     return tasks.filter((t) => Number(t.task_type_id) === 1227333 || true);
   },
+  addLeadNote: async (leadId, text, options) => notes.push([leadId, text, options]),
   senseiCompleteTask: async (leadId, taskId, caption) => {
     if (failSensei) throw new Error("Sensei тест-ошибка");
     closed.push([leadId, taskId, caption]);
@@ -101,6 +104,18 @@ async function say(env, text) {
   // последняя задача: «Категорический отказ» → задач больше нет → меню
   await say(env, "П/2");
   r = await say(env, "Категорический отказ");
+  // комментарий запрашивается ДО закрытия задачи
+  assert.strictEqual(r.text, "Укажите комментарий для менеджера");
+  assert.strictEqual(closed.length, 1, "до комментария задача не закрывается");
+  r = await say(env, "  ");
+  assert.ok(r.text.startsWith("Комментарий не может быть пустым"));
+  failSensei = true;
+  r = await say(env, "Клиент отказался");
+  assert.ok(r.text.startsWith("❌ Не удалось завершить задачу в Sensei"));
+  failSensei = false;
+  r = await say(env, "повтор");
+  assert.strictEqual(notes.length, 1, "примечание при повторе не дублируется");
+  assert.deepStrictEqual(notes[0], [202, "Клиент отказался", { pin: false }]);
   assert.deepStrictEqual(closed[1], [202, 12, "Категорический отказ"]);
   assert.strictEqual(env.out[env.out.length - 2].text, "Задач на отправку проекта не найдено");
   assert.strictEqual(r.text, "MAIN_MENU");

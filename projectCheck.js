@@ -41,6 +41,13 @@ const RESULT = {
   EMAIL: "Отправить шаблон e-mail"
 };
 
+// Кнопки, после которых сначала запрашивается комментарий (он сохраняется в сделке
+// обычным примечанием), и только потом закрывается задача с этим результатом.
+const COMMENT_PROMPT = {
+  [BTN.FIX]: "Укажите комментарий для проектировщика",
+  [BTN.REFUSE]: "Укажите комментарий для менеджера"
+};
+
 const SEND_BUTTONS = [BTN.MANUAL, BTN.WHATSAPP, BTN.EMAIL, BTN.REFUSE];
 const SEND_RESULTS = {
   [BTN.MANUAL]: RESULT.MANUAL,
@@ -358,13 +365,18 @@ async function handle({ ctx, userKey, text, send }) {
       return true;
     }
 
-    if (input === BTN.FIX) {
+    // «Нужны правки» и «Категорический отказ»: комментарий → примечание → закрытие задачи.
+    if (COMMENT_PROMPT[input]) {
       state.step = "comment";
-      await send("Укажите комментарий для проектировщика");
+      state.commentButton = input;
+      state.commentTaskId = item.task_id;
+      state.commentAfter = "list";
+      state.commentNoteDone = false;
+      await send(COMMENT_PROMPT[input]);
       return true;
     }
 
-    const result = { [BTN.OK]: RESULT.OK, [BTN.SUBCONTRACT]: RESULT.SUBCONTRACT, [BTN.REFUSE]: RESULT.REFUSE }[input];
+    const result = { [BTN.OK]: RESULT.OK, [BTN.SUBCONTRACT]: RESULT.SUBCONTRACT }[input];
 
     if (await closeTask(ctx, item, item.task_id, result, send)) {
       await afterClosed(ctx, userKey, state, result, send);
@@ -375,9 +387,11 @@ async function handle({ ctx, userKey, text, send }) {
 
   if (state.step === "comment") {
     const item = state.selected;
+    const prompt = COMMENT_PROMPT[state.commentButton];
+    const commentResult = RESULT[state.commentButton === BTN.REFUSE ? "REFUSE" : "FIX"];
 
     if (!input) {
-      await send("Комментарий не может быть пустым. Укажите комментарий для проектировщика");
+      await send(`Комментарий не может быть пустым. ${prompt}`);
       return true;
     }
 
@@ -393,8 +407,13 @@ async function handle({ ctx, userKey, text, send }) {
       }
     }
 
-    if (await closeTask(ctx, item, item.task_id, RESULT.FIX, send)) {
-      await afterClosed(ctx, userKey, state, RESULT.FIX, send);
+    if (await closeTask(ctx, item, state.commentTaskId, commentResult, send)) {
+      if (state.commentAfter === "sent") {
+        await send(`Задача amoCRM закрыта с результатом "${commentResult}". Ссылка на сделку: ${dealLink(ctx, item)}`);
+        await showList(ctx, userKey, state.engineerName, send);
+      } else {
+        await afterClosed(ctx, userKey, state, commentResult, send);
+      }
     } else {
       await send("Отправьте любое сообщение, чтобы повторить закрытие задачи.");
     }
@@ -403,6 +422,17 @@ async function handle({ ctx, userKey, text, send }) {
   }
 
   if (state.step === "send") {
+    // «Категорический отказ» при выборе способа отправки: комментарий → примечание → закрытие.
+    if (input === BTN.REFUSE) {
+      state.step = "comment";
+      state.commentButton = BTN.REFUSE;
+      state.commentTaskId = state.sendTaskId;
+      state.commentAfter = "sent";
+      state.commentNoteDone = false;
+      await send(COMMENT_PROMPT[BTN.REFUSE]);
+      return true;
+    }
+
     const result = SEND_RESULTS[input];
 
     if (!result) {
@@ -426,7 +456,7 @@ async function handle({ ctx, userKey, text, send }) {
 
 module.exports = {
   // общие части для сценария «Отправить проект» (sendProject.js)
-  shared: { createFormat, formatLine, formatCard, findItems, dealLink, SEND_BUTTONS, SEND_RESULTS },
+  shared: { createFormat, formatLine, formatCard, findItems, dealLink, SEND_BUTTONS, SEND_RESULTS, COMMENT_PROMPT, BTN },
   start,
   handle,
   isActive,
