@@ -452,6 +452,13 @@ const userPendingResultTask = {};
 // бот просит комментарий, прежде чем закрыть задачу и добавить примечание.
 const userPendingThinkingComment = {};
 
+// После нажатия "Заключен договор" / "Нужны КП и/или черновой проект" бот
+// просит комментарий по замеру, добавляет его обычным (не закреплённым)
+// примечанием и только затем продолжает сценарий (повторно обрабатывая кнопку).
+const userPendingResultNote = {};
+// Комментарий уже получен — при повторной обработке кнопки второй раз не спрашиваем.
+const userResultNoteDone = {};
+
 // После нажатия "Нужны КП и/или черновой проект" бот ждёт, пока в сделке появится новая задача "Указать рез-т(и)" (id 2774021).
 const userPendingKpTask = {};
 
@@ -534,6 +541,8 @@ function resetUserState(userKey) {
   delete userSelectedConductMeasurement[userKey];
   delete userPendingResultTask[userKey];
   delete userPendingThinkingComment[userKey];
+  delete userPendingResultNote[userKey];
+  delete userResultNoteDone[userKey];
   delete userPendingKpTask[userKey];
   delete userPendingPhotoUpload[userKey];
   delete userPhotoUploadQueue[userKey];
@@ -5181,6 +5190,49 @@ async function processUserMessage({
   // "Думает/отказ (передать менеджеру)")
   // ------------------------------------------------------
 
+  const pendingResultNote = userPendingResultNote[userKey];
+
+  if (pendingResultNote) {
+    if (!trimmedText) {
+      await send("Комментарий не может быть пустым. Укажите комментарий");
+
+      return;
+    }
+
+    try {
+      await addLeadNote(pendingResultNote.lead_id, trimmedText, { pin: false });
+    } catch (noteError) {
+      console.error(
+        "Не удалось добавить комментарий к сделке (результат замера):",
+        noteError.message
+      );
+
+      await send("❌ Не удалось сохранить комментарий в сделке. Отправьте комментарий ещё раз.");
+
+      return;
+    }
+
+    const buttonText = pendingResultNote.buttonText;
+
+    delete userPendingResultNote[userKey];
+    userResultNoteDone[userKey] = true;
+
+    // Продолжаем сценарий так, будто кнопка результата нажата сейчас.
+    await processUserMessage({
+      text: buttonText,
+      userKey,
+      userName,
+      send,
+      sendImage,
+      finish,
+      imageUrls
+    });
+
+    delete userResultNoteDone[userKey];
+
+    return;
+  }
+
   const pendingThinkingComment = userPendingThinkingComment[userKey];
 
   if (pendingThinkingComment) {
@@ -5220,7 +5272,8 @@ async function processUserMessage({
     try {
       await addLeadNote(
         pendingThinkingComment.lead_id,
-        comment
+        comment,
+        { pin: false }
       );
     } catch (noteError) {
       console.error(
@@ -7176,6 +7229,17 @@ if (
       return;
     }
 
+    if (!userResultNoteDone[userKey]) {
+      userPendingResultNote[userKey] = {
+        lead_id: stored.lead_id,
+        buttonText: trimmedText
+      };
+
+      await send("Укажите комментарий");
+
+      return;
+    }
+
     try {
       await senseiCompleteTask(
         stored.lead_id,
@@ -7351,6 +7415,17 @@ return;
       );
 
       await finish();
+
+      return;
+    }
+
+    if (!userResultNoteDone[userKey]) {
+      userPendingResultNote[userKey] = {
+        lead_id: stored.lead_id,
+        buttonText: trimmedText
+      };
+
+      await send("Укажите комментарий");
 
       return;
     }
