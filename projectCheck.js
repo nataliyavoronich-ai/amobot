@@ -295,7 +295,7 @@ async function afterClosed(ctx, userKey, state, result, send) {
 
   await send(`Задача amoCRM закрыта с результатом "${result}"`);
 
-  if (result === RESULT.OK && isSentToDesign(item.status_id)) {
+  if (result === RESULT.OK && canSubcontract(item.status_id)) {
     await send("⌛ Ожидаю следующую задачу в сделке...");
 
     const task = await ctx.waitForTaskOfType(item.lead_id, TASK_TYPE_SEND_PROJECT);

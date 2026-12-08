@@ -215,6 +215,19 @@ async function open(env) {
     assert.deepStrictEqual(closed[0], [102, 2, "Проект сделан верно, отправить на субподряд"]);
   }
 
+  // --- «Проект сделан верно» в статусах «Инженер отправил проект»: ждём задачу «Отправить проект» ---
+  for (const statusId of [11363691, 29294016]) {
+    resetWorld();
+    leads[102].status_id = statusId;
+    env = makeEnv();
+    await open(env);
+    await say(env, "Д/2");
+    r = await say(env, "Проект сделан верно");
+    assert.ok(env.out.some((m) => m.text === "⌛ Ожидаю следующую задачу в сделке..."));
+    assert.strictEqual(r.text, "Отправить клиенту проект?");
+    assert.deepStrictEqual(closed[0], [102, 2, "Проект сделан верно"]);
+  }
+
   // --- нет задач ---
   resetWorld();
   tasks = [];
