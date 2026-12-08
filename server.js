@@ -3728,6 +3728,10 @@ async function offerReportStart(send, finish, userKey, leadId, contractNumber) {
         "Перейти к загрузке отчета",
         buildDealTag(contractNumber, leadId)
       ),
+      buildTaggedButton(
+        "Отчет загружен 2.0",
+        buildDealTag(contractNumber, leadId)
+      ),
       "Вернуться к проведению замеров"
     ]
   );
@@ -7666,6 +7670,99 @@ return;
       stored.contract_number,
       { showReturnToListButton: false }
     );
+
+    return;
+  }
+
+  // ------------------------------------------------------
+  // Отчет загружен 2.0
+  // (кнопка после фото договора / "Думает" / выбора по КП): сразу закрывает
+  // задачу "Загруз. отчет(и)" с результатом "Отчет загружен", без загрузки файлов.
+  // ------------------------------------------------------
+
+  const reportDoneTagId = parseTaggedButton(
+    trimmedText,
+    "Отчет загружен 2.0"
+  );
+
+  if (reportDoneTagId !== null) {
+    const stored = userPendingReportStart[userKey];
+
+    if (!stored) {
+      await send(
+        "⚠️ Это кнопка из уже неактуального сообщения — сессия обновилась. " +
+          "Пожалуйста, начните заново: нажмите «Провести замер»."
+      );
+
+      await finish();
+
+      return;
+    }
+
+    const reportTask = await findExistingTaskOfType(
+      stored.lead_id,
+      REPORT_TASK_TYPE_ID
+    );
+
+    if (!reportTask) {
+      await send(
+        "❌ Не нашёл задачу «Загруз. отчет(и)» в этой сделке. " +
+          "Проверьте сделку в amoCRM вручную или обратитесь к администратору."
+      );
+
+      delete userPendingReportStart[userKey];
+
+      await finish();
+
+      return;
+    }
+
+    try {
+      await senseiCompleteTask(
+        stored.lead_id,
+        Number(reportTask.id),
+        "Отчет загружен"
+      );
+    } catch (error) {
+      console.error(
+        "Ошибка завершения задачи (Загруз. отчет(и), Отчет загружен 2.0):",
+        error.message
+      );
+
+      // Кнопки остаются актуальными — можно нажать ещё раз.
+      await send(
+        "❌ Не удалось завершить задачу в Sensei. " +
+          "Подробности есть в логах. Попробуйте ещё раз " +
+          "или обратитесь к администратору."
+      );
+
+      return;
+    }
+
+    delete userPendingReportStart[userKey];
+
+    await send(
+      "Задача в amoCRM закрыта с результатом \"Отчет загружен\".\n" +
+        `Ссылка на сделку: https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${stored.lead_id}`
+    );
+
+    if (!currentEngineerName) {
+      await finish();
+
+      return;
+    }
+
+    // Дальше — к списку задач на проведение замера (как после "Вернуться к проведению замеров").
+    userLastSearchMode[userKey] = "conduct";
+
+    await send("⏳ Проверяю задачи на проведение замера...");
+
+    const shouldFinishAfterReport =
+      await searchAndPresentConductMeasurements(send, currentEngineerName);
+
+    if (shouldFinishAfterReport) {
+      await finish();
+    }
 
     return;
   }
