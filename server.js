@@ -3721,8 +3721,12 @@ async function offerReportStart(send, finish, userKey, leadId, contractNumber) {
     contract_number: contractNumber
   };
 
+  await sendReportStartButtons(send, leadId, contractNumber);
+}
+
+async function sendReportStartButtons(send, leadId, contractNumber, headerText) {
   await send(
-    "Перейти к загрузке отчета или вернуться к проведению замеров",
+    headerText || "Перейти к загрузке отчета или вернуться к проведению замеров",
     [
       buildTaggedButton(
         "Перейти к загрузке отчета",
@@ -4925,6 +4929,44 @@ const MEASUREMENT_IMPORT_URL =
   (INSTANCE_PREFIX ? measureImport.DEFAULT_URL : "");
 
 // Возвращает ссылку на замер либо "" (отправка выключена или не удалась — сценарий идёт дальше).
+// Паспорт замера по сделке: ссылка с сайта и id примечания (в памяти процесса).
+const measurementPassports = {};
+
+// Проверка на сайте после "Отчет загружен 2.0" включается, когда задан MEASUREMENT_FINISH_URL.
+const MEASUREMENT_FINISH_URL = process.env.MEASUREMENT_FINISH_URL || "";
+
+// Логин инженера на сайте = e-mail пользователя amoCRM с таким именем.
+let amoCrmUsersByNameCache = null;
+
+async function getEngineerLogin(engineerName) {
+  const wanted = String(engineerName || "").trim().toLowerCase();
+
+  if (!wanted) {
+    return "";
+  }
+
+  if (!amoCrmUsersByNameCache) {
+    const response = await amoCrmGet(
+      `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/api/v4/users`,
+      { limit: 250 }
+    );
+
+    if (response.status !== 200 || !response.data || !response.data._embedded) {
+      throw new Error(`amoCRM users HTTP ${response.status}`);
+    }
+
+    amoCrmUsersByNameCache = {};
+
+    for (const user of response.data._embedded.users || []) {
+      if (user && user.name && user.email) {
+        amoCrmUsersByNameCache[String(user.name).trim().toLowerCase()] = String(user.email).trim();
+      }
+    }
+  }
+
+  return amoCrmUsersByNameCache[wanted] || "";
+}
+
 async function sendMeasurementToSite(send, leadId) {
   if (!MEASUREMENT_IMPORT_URL) {
     return "";
@@ -4961,12 +5003,23 @@ async function sendMeasurementToSite(send, leadId) {
     return "";
   }
 
-  // Ссылку закрепляем в примечании сделки (обычное закрепляемое примечание).
+  // Примечание со ссылкой добавляем БЕЗ закрепления: закрепится оно только после
+  // кнопки "Отчет загружен 2.0" (и успешной проверки на сайте).
+  let noteId = null;
+
   try {
-    await addLeadNote(leadId, `Ссылка на замер: ${link}`);
+    const noteResponse = await addLeadNote(leadId, `Ссылка на замер: ${link}`, { pin: false });
+    const createdNotes =
+      noteResponse && noteResponse._embedded && Array.isArray(noteResponse._embedded.notes)
+        ? noteResponse._embedded.notes
+        : [];
+
+    noteId = createdNotes[0] && createdNotes[0].id ? createdNotes[0].id : null;
   } catch (error) {
     console.error("[Замер → сайт] не удалось добавить примечание со ссылкой:", error.message);
   }
+
+  measurementPassports[leadId] = { url: link, noteId };
 
   return link;
 }
@@ -7715,6 +7768,77 @@ return;
       await finish();
 
       return;
+    }
+
+    // Проверка на сайте: инженер действительно загрузил замерный лист 2.0.
+    if (MEASUREMENT_FINISH_URL) {
+      const passport = measurementPassports[stored.lead_id];
+
+      if (!passport || !passport.url) {
+        await sendReportStartButtons(
+          send,
+          stored.lead_id,
+          stored.contract_number,
+          "❌ Не нашёл ссылку на паспорт замера по этой сделке (бот мог перезапускаться). " +
+            "Загрузите отчёт обычным способом или вернитесь к замерам."
+        );
+
+        return;
+      }
+
+      let employeeLogin = "";
+
+      try {
+        employeeLogin = await getEngineerLogin(currentEngineerName);
+      } catch (error) {
+        console.error("[Замер → сайт] не удалось получить логин инженера:", error.message);
+      }
+
+      if (!employeeLogin) {
+        await sendReportStartButtons(
+          send,
+          stored.lead_id,
+          stored.contract_number,
+          "❌ Не нашёл логин инженера «" + currentEngineerName + "» в amoCRM. " +
+            "Обратитесь к администратору."
+        );
+
+        return;
+      }
+
+      const check = await measureImport.checkMeasurementDone({
+        http: axios,
+        url: MEASUREMENT_FINISH_URL,
+        token: process.env.MEASUREMENT_IMPORT_TOKEN || "",
+        passportUrl: passport.url,
+        employeeLogin
+      });
+
+      if (!check.ok) {
+        await sendReportStartButtons(
+          send,
+          stored.lead_id,
+          stored.contract_number,
+          `❌ ${check.message}\nСсылка на паспорт: ${passport.url}`
+        );
+
+        return;
+      }
+
+      if (check.message) {
+        await send(`✅ ${check.message}`);
+      }
+
+      // Закрепляем примечание со ссылкой — только теперь.
+      try {
+        if (passport.noteId) {
+          await pinLeadNote(passport.noteId);
+        } else {
+          await addLeadNote(stored.lead_id, `Ссылка на замер: ${passport.url}`);
+        }
+      } catch (error) {
+        console.error("[Замер → сайт] не удалось закрепить примечание со ссылкой:", error.message);
+      }
     }
 
     try {

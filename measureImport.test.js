@@ -81,6 +81,41 @@ const ctx = {
   );
   await assert.rejects(mi.importMeasurement({ ctx, leadId: 99, http }), /Не удалось получить сделку/);
 
+  // проверка «замерный лист 2.0 загружен»: distribution = ок, остальное — полный текст ошибки
+  const checkCalls = [];
+  const makeHttp = (status, data) => ({
+    post: async (url, body, options) => {
+      checkCalls.push({ url, body, options });
+      return { status, data };
+    }
+  });
+  const base = { url: "https://example.test/finish", token: "TKN", passportUrl: "https://nzlmk.ru/p/1", employeeLogin: "eng@example.com" };
+
+  let check = await mi.checkMeasurementDone({
+    ...base,
+    http: makeHttp(200, { status: "distribution", message: "Замер завершён.", url: "https://nzlmk.ru/p/1" })
+  });
+  assert.strictEqual(check.ok, true);
+  assert.strictEqual(check.message, "Замер завершён.");
+  assert.deepStrictEqual(checkCalls[0].body, { passportUrl: "https://nzlmk.ru/p/1", employeeLogin: "eng@example.com" });
+  assert.strictEqual(checkCalls[0].options.headers.Authorization, "Bearer TKN");
+
+  check = await mi.checkMeasurementDone({ ...base, http: makeHttp(422, { error: "no_sheets", message: "замерный лист отсутствует" }) });
+  assert.strictEqual(check.ok, false);
+  assert.strictEqual(check.message, "замерный лист отсутствует");
+
+  const longMessage = "Каркас — Объект: Чистая высота.\nКаркас — Лестница: Проступь, Высота ступени.\nДПК — Данные для монтажа: Высотные работы.";
+  check = await mi.checkMeasurementDone({ ...base, http: makeHttp(422, { error: "incomplete_measurement", message: longMessage }) });
+  assert.strictEqual(check.ok, false);
+  assert.strictEqual(check.message, longMessage, "полный текст ошибки без сокращений");
+
+  // статус 200, но не «distribution» — тоже отказ; сбой сети — отказ с текстом
+  check = await mi.checkMeasurementDone({ ...base, http: makeHttp(200, { status: "draft", message: "Ещё не завершён" }) });
+  assert.strictEqual(check.ok, false);
+  check = await mi.checkMeasurementDone({ ...base, http: { post: async () => { throw new Error("timeout"); } } });
+  assert.strictEqual(check.ok, false);
+  assert.ok(check.message.includes("timeout"));
+
   console.log("OK: все проверки отправки замера на сайт пройдены");
 })().catch((error) => {
   console.error("ПРОВАЛ:", error);

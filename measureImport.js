@@ -130,4 +130,43 @@ async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL, token =
   return { link, payload };
 }
 
-module.exports = { importMeasurement, buildPayload, extractLink, pickEmail, uniqueNames, DEFAULT_URL };
+// Спрашивает сайт, загрузил ли инженер замерный лист 2.0 по паспорту.
+// Успех — ответ со status "distribution". Любой другой ответ — отказ, а полный текст
+// ошибки (message) возвращается как есть, чтобы показать его инженеру.
+async function checkMeasurementDone({ http, url, token = "", passportUrl, employeeLogin }) {
+  const headers = { "Content-Type": "application/json" };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const payload = { passportUrl, employeeLogin };
+
+  console.log("[Замер → сайт] проверка завершения:", JSON.stringify(payload));
+
+  let response;
+
+  try {
+    response = await http.post(url, payload, { headers, timeout: TIMEOUT_MS, validateStatus: () => true });
+  } catch (error) {
+    return { ok: false, message: `Сайт не отвечает: ${error.message}` };
+  }
+
+  const data = response.data;
+
+  if (response.status >= 200 && response.status < 300 && data && data.status === "distribution") {
+    return { ok: true, message: String(data.message || ""), url: data.url || passportUrl };
+  }
+
+  let message = "";
+
+  if (data && typeof data === "object") {
+    message = String(data.message || data.error || JSON.stringify(data));
+  } else {
+    message = String(data || `HTTP ${response.status}`).slice(0, 500);
+  }
+
+  return { ok: false, message, error: data && data.error ? String(data.error) : "" };
+}
+
+module.exports = { checkMeasurementDone, importMeasurement, buildPayload, extractLink, pickEmail, uniqueNames, DEFAULT_URL };
