@@ -6,6 +6,7 @@ const invoiceFlow = require("./invoiceFlow");
 const projectCheck = require("./projectCheck");
 const sendProject = require("./sendProject");
 const approveProject = require("./approveProject");
+const measureImport = require("./measureImport");
 // Бот производства больше не require'ится здесь — он отдельный процесс,
 // см. productionBotServer.js.
 
@@ -4910,6 +4911,61 @@ const projectCheckContext = {
   showMainMenu: (send) => send(MAIN_MENU_TEXT, MAIN_MENU_BUTTONS)
 };
 
+// ------------------------------------------------------------
+// ОТПРАВКА ЗАМЕРА НА САЙТ (POST JSON) → ссылка на замер
+// ------------------------------------------------------------
+// Включается только в тестовом экземпляре (задан BOT_INSTANCE_PREFIX) либо если
+// явно задан MEASUREMENT_IMPORT_URL — чтобы боевой бот не отправлял данные на сайт.
+const MEASUREMENT_IMPORT_URL =
+  process.env.MEASUREMENT_IMPORT_URL ||
+  (INSTANCE_PREFIX ? measureImport.DEFAULT_URL : "");
+
+// Возвращает ссылку на замер либо "" (отправка выключена или не удалась — сценарий идёт дальше).
+async function sendMeasurementToSite(send, leadId) {
+  if (!MEASUREMENT_IMPORT_URL) {
+    return "";
+  }
+
+  let link = "";
+
+  try {
+    const result = await measureImport.importMeasurement({
+      ctx: {
+        FIELD: {
+          CONTRACT_NUMBER: CONTRACT_NUMBER_FIELD_ID,
+          ADDRESS: ADDRESS_FIELD_ID,
+          ENGINEER: ENGINEER_FIELD_ID,
+          CONTACT_EMAIL: CONTACT_EMAIL_FIELD_ID
+        },
+        getLead,
+        getContact,
+        getMainContactId,
+        getContactPhones,
+        getFieldValueJoined,
+        getUserName
+      },
+      leadId,
+      http: axios,
+      url: MEASUREMENT_IMPORT_URL
+    });
+
+    link = result.link;
+  } catch (error) {
+    console.error("[Замер → сайт] ошибка отправки:", error.message);
+    await send("⚠️ Не удалось отправить данные замера на сайт. Подробности есть в логах. Сценарий продолжается без ссылки.");
+    return "";
+  }
+
+  // Ссылку закрепляем в примечании сделки (обычное закрепляемое примечание).
+  try {
+    await addLeadNote(leadId, `Ссылка на замер: ${link}`);
+  } catch (error) {
+    console.error("[Замер → сайт] не удалось добавить примечание со ссылкой:", error.message);
+  }
+
+  return link;
+}
+
 async function processUserMessage({
   text,
   userKey,
@@ -7163,9 +7219,12 @@ if (
       contract_number: stored.contract_number
     };
 
+    const measurementLink = await sendMeasurementToSite(send, stored.lead_id);
+
     await send(
       "Укажите результат замера" +
-        dealTagSuffix(stored.contract_number, stored.lead_id),
+        dealTagSuffix(stored.contract_number, stored.lead_id) +
+        (measurementLink ? `\nСсылка на замер: ${measurementLink}` : ""),
       [
         "Заключен договор",
         "Нужны КП и/или черновой проект",
