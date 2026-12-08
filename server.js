@@ -4946,7 +4946,8 @@ async function sendMeasurementToSite(send, leadId) {
       },
       leadId,
       http: axios,
-      url: MEASUREMENT_IMPORT_URL
+      url: MEASUREMENT_IMPORT_URL,
+      token: process.env.MEASUREMENT_IMPORT_TOKEN || ""
     });
 
     link = result.link;

@@ -63,7 +63,10 @@ const ctx = {
   };
   const result = await mi.importMeasurement({ ctx, leadId: 1, http });
   assert.strictEqual(result.link, "https://nzlmk.ru/m/ok");
-  assert.strictEqual(calls[0].url, "https://nzlmk.ru/local/measurement/import.php");
+  assert.strictEqual(calls[0].url, "https://nzlmk.ru/local/measurement/workspace.php/api/integrations/amo/passports");
+  assert.strictEqual(calls[0].options.headers.Authorization, undefined, "без токена заголовка нет");
+  await mi.importMeasurement({ ctx, leadId: 1, http, token: "T0KEN" });
+  assert.strictEqual(calls[1].options.headers.Authorization, "Bearer T0KEN");
   assert.strictEqual(calls[0].options.headers["Content-Type"], "application/json");
   assert.strictEqual(calls[0].body.contractNo, "М 26 11 26 04");
 

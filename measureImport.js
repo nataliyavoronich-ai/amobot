@@ -5,7 +5,7 @@
 // поэтому модуль проверяется на заглушках (measureImport.test.js).
 // ============================================================
 
-const DEFAULT_URL = "https://nzlmk.ru/local/measurement/import.php";
+const DEFAULT_URL = "https://nzlmk.ru/local/measurement/workspace.php/api/integrations/amo/passports";
 const TIMEOUT_MS = 20000;
 
 // Корректный e-mail для отправки: берём первый адрес, где есть «@»; иначе пусто.
@@ -96,13 +96,21 @@ function extractLink(data) {
 }
 
 // Отправляет замер и возвращает ссылку. http — axios-подобный объект (post).
-async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL }) {
+// token — ключ доступа к API сайта (из настроек сервера, в код не записывается): уходит
+// в заголовке Authorization: Bearer <token>.
+async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL, token = "" }) {
   const payload = await buildPayload(ctx, leadId);
 
   console.log("[Замер → сайт] отправка:", JSON.stringify(payload));
 
+  const headers = { "Content-Type": "application/json" };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const response = await http.post(url, payload, {
-    headers: { "Content-Type": "application/json" },
+    headers,
     timeout: TIMEOUT_MS,
     validateStatus: () => true
   });
