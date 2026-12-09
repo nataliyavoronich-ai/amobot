@@ -5387,7 +5387,8 @@ async function processUserMessage({
       try {
         await addLeadNote(
           pendingComment.lead_id,
-          comment
+          comment,
+          { pin: false }
         );
       } catch (noteError) {
         console.error(
@@ -6901,7 +6902,8 @@ return;
       try {
         await addLeadNote(
           pendingCorrectionComment.lead_id,
-          comment
+          comment,
+          { pin: false }
         );
       } catch (noteError) {
         console.error(
