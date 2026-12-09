@@ -3780,6 +3780,17 @@ async function sendReportStartButtons(send, leadId, contractNumber, headerText) 
 // запрашивать заново на каждом шаге), обнуляет флаги "что уже загружено"
 // и показывает экран с кнопками.
 
+// Кнопки экрана "Загрузите фото замера": "Отчет загружен 2.0" всегда, "Вернуться к списку замеров" — если нужно.
+function buildReportHubButtons(leadId, contractNumber, showReturnToListButton = true) {
+  const buttons = [buildTaggedButton("Отчет загружен 2.0", buildDealTag(contractNumber, leadId))];
+
+  if (showReturnToListButton) {
+    buttons.push("Вернуться к списку замеров");
+  }
+
+  return buttons;
+}
+
 async function enterReportHub(
   send,
   finish,
@@ -3819,6 +3830,7 @@ async function enterReportHub(
       report_task_id: reportTaskId,
       contract_number: contractNumber,
       folders,
+      show_return_button: showReturnToListButton,
       photo_date_text: dateText,
       photo_next_number: nextPhotoNumber,
       notice_uploaded_count: 0,
@@ -3827,9 +3839,9 @@ async function enterReportHub(
     };
 
     await send(
-  `Загрузите фото замера${dealTagSuffix(contractNumber, leadId)}`,
-  showReturnToListButton ? ["Вернуться к списку замеров"] : undefined
-);
+      `Загрузите фото замера${dealTagSuffix(contractNumber, leadId)}`,
+      buildReportHubButtons(leadId, contractNumber, showReturnToListButton)
+    );
   } catch (error) {
     console.error(
       "Ошибка подготовки папок на Яндекс.Диске (Загрузить фотоотчет):",
@@ -4999,6 +5011,93 @@ async function getEngineerLogin(engineerName) {
   return amoCrmUsersByNameCache[wanted] || "";
 }
 
+// "Отчет загружен 2.0": спрашивает сайт, загрузил ли инженер замерный лист 2.0,
+// и если ответ ок — закрывает задачу "Загруз. отчет(и)" с результатом "Отчет загружен".
+// onFail(текст) вызывается при любом отказе (кнопки показывает вызывающий код).
+// Возвращает true, если задача закрыта.
+async function completeReportV2({ send, leadId, reportTaskId, engineerName, onFail }) {
+  if (MEASUREMENT_FINISH_URL) {
+    const passport = measurementPassports[leadId];
+
+    if (!passport || !passport.url) {
+      await onFail(
+        "❌ Не нашёл ссылку на паспорт замера по этой сделке (бот мог перезапускаться). " +
+          "Загрузите отчёт обычным способом или вернитесь к замерам."
+      );
+
+      return false;
+    }
+
+    let employeeLogin = "";
+
+    try {
+      employeeLogin = await getEngineerLogin(engineerName);
+    } catch (error) {
+      console.error("[Замер → сайт] не удалось получить логин инженера:", error.message);
+    }
+
+    if (!employeeLogin) {
+      await onFail(
+        "❌ Не нашёл логин инженера «" + engineerName + "» в amoCRM. Обратитесь к администратору."
+      );
+
+      return false;
+    }
+
+    const check = await measureImport.checkMeasurementDone({
+      http: axios,
+      url: MEASUREMENT_FINISH_URL,
+      token: process.env.MEASUREMENT_IMPORT_TOKEN || "",
+      passportUrl: passport.url,
+      employeeLogin
+    });
+
+    if (!check.ok) {
+      await onFail(`❌ ${check.message}\nСсылка на паспорт: ${passport.url}`);
+
+      return false;
+    }
+
+    if (check.message) {
+      await send(`✅ ${check.message}`);
+    }
+
+    // Закрепляем примечание со ссылкой — только теперь.
+    try {
+      if (passport.noteId) {
+        await pinLeadNote(passport.noteId);
+      } else {
+        await addLeadNote(leadId, `Ссылка на замер: ${passport.url}`);
+      }
+    } catch (error) {
+      console.error("[Замер → сайт] не удалось закрепить примечание со ссылкой:", error.message);
+    }
+  }
+
+  try {
+    await senseiCompleteTask(leadId, reportTaskId, "Отчет загружен");
+  } catch (error) {
+    console.error(
+      "Ошибка завершения задачи (Загруз. отчет(и), Отчет загружен 2.0):",
+      error.message
+    );
+
+    await onFail(
+      "❌ Не удалось завершить задачу в Sensei. Подробности есть в логах. " +
+        "Попробуйте ещё раз или обратитесь к администратору."
+    );
+
+    return false;
+  }
+
+  await send(
+    "Задача в amoCRM закрыта с результатом \"Отчет загружен\".\n" +
+      `Ссылка на сделку: https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${leadId}`
+  );
+
+  return true;
+}
+
 async function sendMeasurementToSite(send, leadId) {
   if (!MEASUREMENT_IMPORT_URL) {
     return "";
@@ -5711,6 +5810,39 @@ async function processUserMessage({
   const pendingReportHub = userPendingReportHub[userKey];
 
   if (pendingReportHub) {
+    // "Отчет загружен 2.0" на экране "Загрузите фото замера".
+    if (parseTaggedButton(trimmedText, "Отчет загружен 2.0") !== null) {
+      const hubReturnButton = pendingReportHub.show_return_button !== false;
+
+      const closedFromHub = await completeReportV2({
+        send,
+        leadId: pendingReportHub.lead_id,
+        reportTaskId: pendingReportHub.report_task_id,
+        engineerName: currentEngineerName,
+        onFail: async (failText) => {
+          await send(failText);
+          await send(
+            `Загрузите фото замера${dealTagSuffix(pendingReportHub.contract_number, pendingReportHub.lead_id)}`,
+            buildReportHubButtons(pendingReportHub.lead_id, pendingReportHub.contract_number, hubReturnButton)
+          );
+        }
+      });
+
+      if (!closedFromHub) {
+        return;
+      }
+
+      delete userPendingReportHub[userKey];
+      delete userReportUploadFlags[userKey];
+
+      // Дальше — к списку задач "Загруз. отчет(и)", как после обычного завершения отчёта.
+      await send("⏳ Ищу другие задачи на загрузку отчета...");
+
+      await returnToReportList(send, finish, userKey, currentEngineerName);
+
+      return;
+    }
+
     if (
       trimmedText === "Вернуться к списку замеров"
     ) {
@@ -5783,7 +5915,7 @@ async function processUserMessage({
         await send(
           buildKindMismatchNote(invalidFiles, ["photo"]) ||
             "⚠️ Загрузите фото замера.",
-          ["Вернуться к списку замеров"]
+          buildReportHubButtons(pendingReportHub.lead_id, pendingReportHub.contract_number)
         );
 
         return;
@@ -5931,9 +6063,9 @@ if (uploaded > 0) {
 
     // Другой текст на этом экране — напоминаем про доступные кнопки.
     await send(
-  "Загрузите фото замера.",
-  ["Вернуться к списку замеров"]
-);
+      "Загрузите фото замера.",
+      buildReportHubButtons(pendingReportHub.lead_id, pendingReportHub.contract_number)
+    );
 
 return;
   }
@@ -7802,105 +7934,20 @@ return;
       return;
     }
 
-    // Проверка на сайте: инженер действительно загрузил замерный лист 2.0.
-    if (MEASUREMENT_FINISH_URL) {
-      const passport = measurementPassports[stored.lead_id];
+    const closedV2 = await completeReportV2({
+      send,
+      leadId: stored.lead_id,
+      reportTaskId: Number(reportTask.id),
+      engineerName: currentEngineerName,
+      onFail: (failText) =>
+        sendReportStartButtons(send, stored.lead_id, stored.contract_number, failText)
+    });
 
-      if (!passport || !passport.url) {
-        await sendReportStartButtons(
-          send,
-          stored.lead_id,
-          stored.contract_number,
-          "❌ Не нашёл ссылку на паспорт замера по этой сделке (бот мог перезапускаться). " +
-            "Загрузите отчёт обычным способом или вернитесь к замерам."
-        );
-
-        return;
-      }
-
-      let employeeLogin = "";
-
-      try {
-        employeeLogin = await getEngineerLogin(currentEngineerName);
-      } catch (error) {
-        console.error("[Замер → сайт] не удалось получить логин инженера:", error.message);
-      }
-
-      if (!employeeLogin) {
-        await sendReportStartButtons(
-          send,
-          stored.lead_id,
-          stored.contract_number,
-          "❌ Не нашёл логин инженера «" + currentEngineerName + "» в amoCRM. " +
-            "Обратитесь к администратору."
-        );
-
-        return;
-      }
-
-      const check = await measureImport.checkMeasurementDone({
-        http: axios,
-        url: MEASUREMENT_FINISH_URL,
-        token: process.env.MEASUREMENT_IMPORT_TOKEN || "",
-        passportUrl: passport.url,
-        employeeLogin
-      });
-
-      if (!check.ok) {
-        await sendReportStartButtons(
-          send,
-          stored.lead_id,
-          stored.contract_number,
-          `❌ ${check.message}\nСсылка на паспорт: ${passport.url}`
-        );
-
-        return;
-      }
-
-      if (check.message) {
-        await send(`✅ ${check.message}`);
-      }
-
-      // Закрепляем примечание со ссылкой — только теперь.
-      try {
-        if (passport.noteId) {
-          await pinLeadNote(passport.noteId);
-        } else {
-          await addLeadNote(stored.lead_id, `Ссылка на замер: ${passport.url}`);
-        }
-      } catch (error) {
-        console.error("[Замер → сайт] не удалось закрепить примечание со ссылкой:", error.message);
-      }
-    }
-
-    try {
-      await senseiCompleteTask(
-        stored.lead_id,
-        Number(reportTask.id),
-        "Отчет загружен"
-      );
-    } catch (error) {
-      console.error(
-        "Ошибка завершения задачи (Загруз. отчет(и), Отчет загружен 2.0):",
-        error.message
-      );
-
-      // Кнопки остаются актуальными — можно нажать ещё раз.
-      await send(
-        "❌ Не удалось завершить задачу в Sensei. " +
-          "Подробности есть в логах. Попробуйте ещё раз " +
-          "или обратитесь к администратору."
-      );
-
+    if (!closedV2) {
       return;
     }
 
     delete userPendingReportStart[userKey];
-
-    await send(
-      "Задача в amoCRM закрыта с результатом \"Отчет загружен\".\n" +
-        `Ссылка на сделку: https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${stored.lead_id}`
-    );
 
     if (!currentEngineerName) {
       await finish();
