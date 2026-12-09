@@ -8,6 +8,19 @@
 const DEFAULT_URL = "https://nzlmk.ru/local/measurement/workspace.php/api/integrations/amo/passports";
 const TIMEOUT_MS = 20000;
 
+// Ответ сайта одной строкой для лога (не длиннее 800 символов).
+function describeResponse(response) {
+  let body = "";
+
+  try {
+    body = typeof response.data === "string" ? response.data : JSON.stringify(response.data);
+  } catch (error) {
+    body = String(response.data);
+  }
+
+  return `HTTP ${response.status}: ${String(body).slice(0, 800)}`;
+}
+
 // Корректный e-mail для отправки: берём первый адрес, где есть «@»; иначе пусто.
 function pickEmail(rawValue) {
   const candidates = String(rawValue || "")
@@ -115,6 +128,8 @@ async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL, token =
     validateStatus: () => true
   });
 
+  console.log("[Замер → сайт] ответ на отправку:", describeResponse(response));
+
   if (response.status < 200 || response.status >= 300) {
     throw new Error(`сайт ответил HTTP ${response.status}: ${JSON.stringify(response.data).slice(0, 300)}`);
   }
@@ -151,6 +166,8 @@ async function checkMeasurementDone({ http, url, token = "", passportUrl, employ
   } catch (error) {
     return { ok: false, message: `Сайт не отвечает: ${error.message}` };
   }
+
+  console.log("[Замер → сайт] ответ на проверку:", describeResponse(response));
 
   const data = response.data;
 
