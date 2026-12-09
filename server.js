@@ -2,6 +2,11 @@ const express = require("express");
 const axios = require("axios");
 const crypto = require("crypto");
 const designerBot = require("./designerBot");
+const invoiceFlow = require("./invoiceFlow");
+const projectCheck = require("./projectCheck");
+const sendProject = require("./sendProject");
+const approveProject = require("./approveProject");
+const measureImport = require("./measureImport");
 // Бот производства больше не require'ится здесь — он отдельный процесс,
 // см. productionBotServer.js.
 
@@ -20,6 +25,21 @@ app.use(express.urlencoded({ extended: true }));
 // ============================================================
 
 const PORT = process.env.PORT || 10000;
+
+// ------------------------------------------------------------
+// ТЕСТОВЫЙ ЭКЗЕМПЛЯР БОТА (по умолчанию выключено — боевой бот работает как раньше)
+// ------------------------------------------------------------
+// BOT_INSTANCE_PREFIX (например "test_") — добавляется к ключам Redis с
+// токенами amoMessenger, чтобы тестовый экземпляр бота со СВОИМ приложением
+// amoMessenger не затирал токены боевого. Токены amoCRM остаются общими
+// (одна интеграция amoCRM на все боты — их нельзя разводить).
+// DISABLE_DESIGNER_BOT=1 — не запускать внутри этого процесса бота
+// проектировщиков (его рассылки и опрос задач), чтобы тестовый экземпляр
+// не дублировал уведомления настоящим проектировщикам.
+const INSTANCE_PREFIX = process.env.BOT_INSTANCE_PREFIX || "";
+const DESIGNER_BOT_DISABLED = process.env.DISABLE_DESIGNER_BOT === "1";
+const AMOMESSENGER_ACCESS_TOKEN_KEY = `${INSTANCE_PREFIX}amomessenger_access_token`;
+const AMOMESSENGER_REFRESH_TOKEN_KEY = `${INSTANCE_PREFIX}amomessenger_refresh_token`;
 
 const AMOCRM_SUBDOMAIN = "zlmk";
 
@@ -125,12 +145,34 @@ const MOSCOW_OFFSET_MS = 3 * 60 * 60 * 1000;
 
 const MAIN_MENU_TEXT = "Выберите задачу для выполнения:";
 
-const MAIN_MENU_BUTTONS = [
-  "Подтвердить замер",
-  "Провести замер",
-  "Загрузить фотоотчет",
-  "Внести правки"
+// text — внутреннее название кнопки (по нему работает вся логика бота),
+// display — то, что видит пользователь (со смайлом). Входящий текст кнопки
+// приводится к внутреннему названию функцией normalizeMenuText.
+const MAIN_MENU_ITEMS = [
+  { text: "Подтвердить замер", display: "✅ Подтвердить замер" },
+  { text: "Провести замер", display: "📏 Провести замер" },
+  { text: "Загрузить фотоотчет", display: "📷 Загрузить отчет" },
+  { text: "Внести правки", display: "✏️ Внести правки" },
+  { text: "Проверить проект", display: "🔎 Проверить проект" },
+  { text: "Отправить проект", display: "📨 Отправить проект" },
+  { text: "Согласовать проект", display: "🤝 Согласовать проект" },
+  { text: "Создать счет", display: "💵 Создать счет" }
 ];
+
+const MAIN_MENU_BUTTONS = MAIN_MENU_ITEMS.map((item) => item.display);
+
+// Невидимый признак оформления смайла (U+FE0F) мессенджер может отбросить — сравниваем без него.
+function stripEmojiVariation(text) {
+  return String(text || "").split("\uFE0F").join("");
+}
+
+// «✅ Подтвердить замер» → «Подтвердить замер». Остальной текст не меняется.
+function normalizeMenuText(text) {
+  const clean = stripEmojiVariation(text).trim();
+  const item = MAIN_MENU_ITEMS.find((entry) => stripEmojiVariation(entry.display) === clean);
+
+  return item ? item.text : String(text || "").trim();
+}
 
 // ============================================================
 // КОМАНДЫ ЗАПУСКА/ПЕРЕЗАПУСКА АЛГОРИТМА
@@ -165,7 +207,8 @@ function wrapSendWithLastMessageTracking(userKey, rawSend) {
 
     userLastBotMessage[userKey] = {
       text,
-      buttons: buttons || null
+      buttons: buttons || null,
+      options: options || null
     };
 
     return result;
@@ -309,13 +352,13 @@ async function saveAmoMessengerTokensToRedis() {
 
   await redisRequest([
     "SET",
-    "amomessenger_access_token",
+    AMOMESSENGER_ACCESS_TOKEN_KEY,
     amomessengerAccessToken
   ]);
 
   await redisRequest([
     "SET",
-    "amomessenger_refresh_token",
+    AMOMESSENGER_REFRESH_TOKEN_KEY,
     amomessengerRefreshToken
   ]);
 
@@ -340,13 +383,13 @@ async function loadAmoMessengerTokensFromRedis() {
     const accessResponse =
       await redisRequest([
         "GET",
-        "amomessenger_access_token"
+        AMOMESSENGER_ACCESS_TOKEN_KEY
       ]);
 
     const refreshResponse =
       await redisRequest([
         "GET",
-        "amomessenger_refresh_token"
+        AMOMESSENGER_REFRESH_TOKEN_KEY
       ]);
 
     const redisAccessToken =
@@ -428,6 +471,13 @@ const userPendingResultTask = {};
 // бот просит комментарий, прежде чем закрыть задачу и добавить примечание.
 const userPendingThinkingComment = {};
 
+// После нажатия "Заключен договор" / "Нужны КП и/или черновой проект" бот
+// просит комментарий по замеру, добавляет его обычным (не закреплённым)
+// примечанием и только затем продолжает сценарий (повторно обрабатывая кнопку).
+const userPendingResultNote = {};
+// Комментарий уже получен — при повторной обработке кнопки второй раз не спрашиваем.
+const userResultNoteDone = {};
+
 // После нажатия "Нужны КП и/или черновой проект" бот ждёт, пока в сделке появится новая задача "Указать рез-т(и)" (id 2774021).
 const userPendingKpTask = {};
 
@@ -499,9 +549,6 @@ const userPendingBudgetEdit = {};
 // Ожидание правки e-mail клиента (после шага с бюджетом).
 const userPendingEmailEdit = {};
 
-// После нажатия "Завершить отчет" бот просит указать результат отчета
-// (комментарий), прежде чем завершить задачу "Загруз. отчет(и)".
-const userPendingReportFinishComment = {};
 
 // Сбрасывает весь временный стейт конкретного пользователя
 function resetUserState(userKey) {
@@ -513,6 +560,8 @@ function resetUserState(userKey) {
   delete userSelectedConductMeasurement[userKey];
   delete userPendingResultTask[userKey];
   delete userPendingThinkingComment[userKey];
+  delete userPendingResultNote[userKey];
+  delete userResultNoteDone[userKey];
   delete userPendingKpTask[userKey];
   delete userPendingPhotoUpload[userKey];
   delete userPhotoUploadQueue[userKey];
@@ -527,12 +576,15 @@ function resetUserState(userKey) {
   delete userReportUploadFlags[userKey];
   delete userPendingBudgetEdit[userKey];
   delete userPendingEmailEdit[userKey];
-  delete userPendingReportFinishComment[userKey];
   delete userSelectedCorrectionMeasurement[userKey];
   delete userCorrectionList[userKey];
   delete userPendingCorrectionUpload[userKey];
   delete userCorrectionUploadQueue[userKey];
   delete userPendingCorrectionComment[userKey];
+  invoiceFlow.reset(userKey);
+  projectCheck.reset(userKey);
+  sendProject.reset(userKey);
+  approveProject.reset(userKey);
 }
 
 // Кэш имён пользователей amoCRM (для поля "Ответственный менеджер"), чтобы не запрашивать одного и того же пользователя много раз подряд.
@@ -662,7 +714,21 @@ function todayMoscowDateText() {
 // ПОЛУЧЕНИЕ AMOCRM ACCESS TOKEN
 // ============================================================
 
-async function refreshAmoCrmToken() {
+// Если несколько запросов одновременно получили 401, токен обновляется один раз:
+// остальные ждут результат (повторное обновление тем же refresh-токеном его отзывает).
+let amoCrmRefreshInFlight = null;
+
+function refreshAmoCrmToken() {
+  if (!amoCrmRefreshInFlight) {
+    amoCrmRefreshInFlight = refreshAmoCrmTokenOnce().finally(() => {
+      amoCrmRefreshInFlight = null;
+    });
+  }
+
+  return amoCrmRefreshInFlight;
+}
+
+async function refreshAmoCrmTokenOnce() {
   if (!amocrmRefreshToken) {
     throw new Error(
       "AMOCRM_REFRESH_TOKEN не задан"
@@ -2168,6 +2234,65 @@ async function selDuplicateFileBestEffort(key, fileUrl) {
 }
 
 // ============================================================
+// ОТПРАВКА КАРТИНКИ В ЛИЧНЫЙ ЧАТ (например, QR-код счёта)
+// 1) POST api.amo.tm/v1.3/files/upload (multipart) → file_id
+// 2) sendMessage с вложением {file_id}
+// Нужно разрешение приложения files:w. При ошибке выбрасывает исключение —
+// вызывающий код присылает ссылку текстом.
+// ============================================================
+
+async function sendDirectImage(directId, buffer, filename) {
+  if (!amomessengerAccessToken) {
+    throw new Error("Токен amoMessenger не найден");
+  }
+
+  const upload = () => {
+    const form = new FormData();
+
+    form.append("filename", filename);
+    form.append("file", new Blob([buffer], { type: "image/png" }), filename);
+
+    return axios.post("https://api.amo.tm/v1.3/files/upload", form, {
+      headers: { Authorization: `Bearer ${amomessengerAccessToken}` },
+      timeout: 60000,
+      validateStatus: () => true
+    });
+  };
+
+  let uploaded = await upload();
+
+  if (uploaded.status === 401 || uploaded.status === 403) {
+    await refreshAmoMessengerToken();
+    uploaded = await upload();
+  }
+
+  if (uploaded.status !== 200 || !uploaded.data || !uploaded.data.file_id) {
+    throw new Error(
+      `загрузка файла HTTP ${uploaded.status} ${JSON.stringify(uploaded.data).slice(0, 200)}`
+    );
+  }
+
+  const response = await axios.post(
+    `https://api.amo.tm/v1.3/direct/${directId}/sendMessage`,
+    { attachments: [{ file_id: uploaded.data.file_id }] },
+    {
+      headers: {
+        Authorization: `Bearer ${amomessengerAccessToken}`,
+        "Content-Type": "application/json"
+      },
+      timeout: 30000,
+      validateStatus: () => true
+    }
+  );
+
+  if (response.status >= 400) {
+    throw new Error(
+      `отправка картинки HTTP ${response.status} ${JSON.stringify(response.data).slice(0, 200)}`
+    );
+  }
+}
+
+// ============================================================
 // ОБНОВЛЕНИЕ ТОКЕНА AMOMESSENGER
 // ============================================================
 
@@ -2966,6 +3091,7 @@ const belongs =
         engineerName,
       lead_link:
         `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${task.entity_id}`,
+      remeasure: hasRemeasureTag(lead),
       contract_number:
         getFieldValueJoined(lead, CONTRACT_NUMBER_FIELD_ID),
       measure_date:
@@ -3067,6 +3193,7 @@ async function findConductMeasurementTasks(engineerName) {
       lead_id: Number(task.entity_id),
       lead_link:
         `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${task.entity_id}`,
+      remeasure: hasRemeasureTag(lead),
       measure_date: formatDateFieldValue(lead, MEASURE_DATE_FIELD_ID),
       address: getFieldValueJoined(lead, ADDRESS_FIELD_ID),
       manager_name: managerName,
@@ -3090,15 +3217,16 @@ async function findConductMeasurementTasks(engineerName) {
 function formatConductMeasurementLine(item, index) {
   return (
     `${index + 1}. ` +
-    `Дата замера: ${item.measure_date || "—"}; ` +
-    `Адрес замера: ${mono(item.address)}; ` +
-    `Ответственный менеджер: ${item.manager_name || "—"}; ` +
-    `Бюджет: ${item.budget || "—"}; ` +
-    `Скидка ОП: ${item.discount || "—"}; ` +
-    `Продукт: ${item.product || "—"}; ` +
-    `Имя клиента: ${item.contact_name || "—"}; ` +
-    `№ телефона (-ов) клиента: ${mono(item.contact_phones)}; ` +
-    `№ договора: ${item.contract_number || "—"}; ` +
+    remeasureLinePrefix(item) +
+    `Дата замера: ${mdValue(item.measure_date)}; ` +
+    `Адрес замера: ${monoAddress(item.address)}; ` +
+    `Ответственный менеджер: ${mdValue(item.manager_name)}; ` +
+    `Бюджет: ${mdValue(item.budget)}; ` +
+    `Скидка ОП: ${mdValue(item.discount)}; ` +
+    `Продукт: ${mdValue(item.product)}; ` +
+    `Имя клиента: ${mdValue(item.contact_name)}; ` +
+    `№ телефона (-ов) клиента: ${mdValue(item.contact_phones)}; ` +
+    `№ договора: ${mdValue(item.contract_number)}; ` +
     `Ссылка на сделку: ${item.lead_link}\n\n`
   );
 }
@@ -3130,6 +3258,7 @@ function mdLink(label, url) {
 
 function formatConductMeasurementDetail(item) {
   return (
+    remeasureCardPrefix(item) +
     `${mdField("Дата замера", item.measure_date)}\n` +
     `${mdMonoField("Адрес замера", item.address)}\n` +
     `${mdField("Ответственный менеджер", item.manager_name)}\n` +
@@ -3209,6 +3338,7 @@ async function findReportMeasurementTasks(engineerName) {
       lead_id: Number(task.entity_id),
       lead_link:
         `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${task.entity_id}`,
+      remeasure: hasRemeasureTag(lead),
       measure_date: formatDateFieldValue(lead, MEASURE_DATE_FIELD_ID),
       address: getFieldValueJoined(lead, ADDRESS_FIELD_ID),
       manager_name: managerName,
@@ -3322,6 +3452,17 @@ function mono(value) {
   return value || "—";
 }
 
+// Адрес моноширинным текстом в списках задач (сообщение отправляется с
+// markdown: true). Спецсимволы разметки в самом адресе обезвреживаются.
+function monoAddress(value) {
+  return `\`${sanitizeForMarkdown(value || "—")}\``;
+}
+
+// Значение из amoCRM для строки списка, которая отправляется с markdown: true.
+function mdValue(value) {
+  return sanitizeForMarkdown(value || "—");
+}
+
 // Экранирование спецсимволов Markdown-разметки amoMessenger в значениях
 // из amoCRM (комментарии, имена, адреса и т.п.) — экранирования обратным
 // слэшем эта разметка не поддерживает ("\" остаётся в тексте как есть),
@@ -3354,11 +3495,52 @@ function parseTaggedButton(text, label) {
   return match ? match[1] : null;
 }
 
+// Тег «перезамер» в сделке (amoCRM отдаёт теги в _embedded.tags).
+const REMEASURE_TAG = "перезамер";
+const REMEASURE_MARK = "❗️ПЕРЕЗАМЕР";
+
+function hasRemeasureTag(lead) {
+  const tags = lead && lead._embedded && Array.isArray(lead._embedded.tags) ? lead._embedded.tags : [];
+
+  return tags.some((tag) => String((tag && tag.name) || "").trim().toLowerCase() === REMEASURE_TAG);
+}
+
+// Для списков: «❗️ПЕРЕЗАМЕР » перед описанием; для карточек: отдельная строка сверху.
+function remeasureLinePrefix(item) {
+  return item && item.remeasure ? REMEASURE_MARK + " " : "";
+}
+
+function remeasureCardPrefix(item) {
+  return item && item.remeasure ? REMEASURE_MARK + String.fromCharCode(10) : "";
+}
+
+// Ссылка на Яндекс Карты с адресом клиента: на телефоне открывается в приложении
+// «Яндекс Карты» (если оно установлено), иначе в браузере. Спецсимволы Markdown
+// в адресе кодируются, чтобы не ломать разметку сообщения.
+function yandexMapsLink(address) {
+  const text = String(address || "").trim();
+
+  if (!text) {
+    return "";
+  }
+
+  const encoded = encodeURIComponent(text).replace(
+    /[!'()*~]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  ).replace(/_/g, "%5F");
+
+  return `https://yandex.ru/maps/?text=${encoded}`;
+}
+
 function formatMeasurementDetail(item) {
+  const mapsLink = yandexMapsLink(item.address);
+
   return (
+    remeasureCardPrefix(item) +
     `${mdField("Дата замера", item.measure_date)}\n` +
     `${mdField("Время замера", item.measure_time)}\n` +
     `${mdMonoField("Адрес замера", item.address)}\n` +
+    (mapsLink ? `[📍 Перейти на яндекс карты](${mapsLink})\n` : "") +
     `${mdField("Продукт", item.product)}\n` +
     `${mdField("Имя контакта", item.contact_name)}\n` +
     `${mdField("№ телефона (-ов) контакта", item.contact_phones)}\n` +
@@ -3469,7 +3651,7 @@ async function runMeasurementSearchAndPresent(send, {
         (item) => item.contract_number || `Задача ${item.task_id}`
       );
 
-      await send(message, buttons);
+      await send(message, buttons, { markdown: true });
 
           shouldFinish = false;
     }
@@ -3571,11 +3753,19 @@ async function offerReportStart(send, finish, userKey, leadId, contractNumber) {
     contract_number: contractNumber
   };
 
+  await sendReportStartButtons(send, leadId, contractNumber);
+}
+
+async function sendReportStartButtons(send, leadId, contractNumber, headerText) {
   await send(
-    "Перейти к загрузке отчета или вернуться к проведению замеров",
+    headerText || "Перейти к загрузке отчета или вернуться к проведению замеров",
     [
       buildTaggedButton(
         "Перейти к загрузке отчета",
+        buildDealTag(contractNumber, leadId)
+      ),
+      buildTaggedButton(
+        "Отчет загружен 2.0",
         buildDealTag(contractNumber, leadId)
       ),
       "Вернуться к проведению замеров"
@@ -3589,6 +3779,17 @@ async function offerReportStart(send, finish, userKey, leadId, contractNumber) {
 // Готовит папки на Яндекс.Диске для сделки, запоминает их пути (чтобы не
 // запрашивать заново на каждом шаге), обнуляет флаги "что уже загружено"
 // и показывает экран с кнопками.
+
+// Кнопки экрана "Загрузите фото замера": "Отчет загружен 2.0" всегда, "Вернуться к списку замеров" — если нужно.
+function buildReportHubButtons(leadId, contractNumber, showReturnToListButton = true) {
+  const buttons = [buildTaggedButton("Отчет загружен 2.0", buildDealTag(contractNumber, leadId))];
+
+  if (showReturnToListButton) {
+    buttons.push("Вернуться к списку замеров");
+  }
+
+  return buttons;
+}
 
 async function enterReportHub(
   send,
@@ -3629,6 +3830,7 @@ async function enterReportHub(
       report_task_id: reportTaskId,
       contract_number: contractNumber,
       folders,
+      show_return_button: showReturnToListButton,
       photo_date_text: dateText,
       photo_next_number: nextPhotoNumber,
       notice_uploaded_count: 0,
@@ -3637,9 +3839,9 @@ async function enterReportHub(
     };
 
     await send(
-  `Загрузите фото замера${dealTagSuffix(contractNumber, leadId)}`,
-  showReturnToListButton ? ["Вернуться к списку замеров"] : undefined
-);
+      `Загрузите фото замера${dealTagSuffix(contractNumber, leadId)}`,
+      buildReportHubButtons(leadId, contractNumber, showReturnToListButton)
+    );
   } catch (error) {
     console.error(
       "Ошибка подготовки папок на Яндекс.Диске (Загрузить фотоотчет):",
@@ -3688,28 +3890,6 @@ async function buildReportNoteText(folders, flags) {
 }
 
 // ------------------------------------------------------------
-// ЗАПРОС РЕЗУЛЬТАТА ОТЧЕТА (кнопка "Завершить отчет" на шаге замерного
-// листа или на шаге видео) — прежде чем завершить задачу, спрашиваем
-// комментарий и сохраняем его в сделку примечанием.
-// ------------------------------------------------------------
-
-async function startReportFinishComment(
-  send,
-  userKey,
-  leadId,
-  reportTaskId,
-  contractNumber
-) {
-  userPendingReportFinishComment[userKey] = {
-    lead_id: leadId,
-    report_task_id: reportTaskId,
-    contract_number: contractNumber
-  };
-
-  await send("Укажите результат отчета");
-}
-
-// ------------------------------------------------------------
 // ЗАВЕРШЕНИЕ ОТЧЕТА (кнопка "Завершить отчет" на шаге замерного листа
 // или на шаге видео)
 // ------------------------------------------------------------
@@ -3745,6 +3925,11 @@ async function finishReportFlow(
     return;
   }
 
+  await send(
+    "Задача в amoCRM закрыта с результатом \"Отчет загружен\".\n" +
+      `Ссылка на сделку: https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${leadId}`
+  );
+
   const flags = userReportUploadFlags[userKey];
 
   try {
@@ -3755,7 +3940,8 @@ async function finishReportFlow(
 
       const noteText = await buildReportNoteText(folders, flags);
 
-      await addLeadNote(leadId, noteText);
+      // Без закрепления: закреплённым в сделке остаётся не это примечание.
+      await addLeadNote(leadId, noteText, { pin: false });
     }
   } catch (error) {
     console.error(
@@ -4460,6 +4646,7 @@ async function findCorrectionTasks(engineerName) {
 
       lead_link:
         `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${task.entity_id}`,
+      remeasure: hasRemeasureTag(lead),
 
       measure_date:
         formatDateFieldValue(
@@ -4521,21 +4708,23 @@ function formatCorrectionLine(
 ) {
   return (
     `${index + 1}. ` +
-    `Дата замера: ${item.measure_date || "—"}; ` +
-    `Адрес замера: ${mono(item.address)}; ` +
-    `Ответственный менеджер: ${item.manager_name || "—"}; ` +
-    `Бюджет: ${item.budget || "—"}; ` +
-    `Продукт: ${item.product || "—"}; ` +
-    `Имя клиента: ${item.contact_name || "—"}; ` +
-    `№ телефона клиента: ${mono(item.contact_phones)}; ` +
-    `№ договора: ${item.contract_number || "—"}; ` +
-    `[Бот] Не принято: ${item.bot_not_accepted || "—"}; ` +
+    remeasureLinePrefix(item) +
+    `Дата замера: ${mdValue(item.measure_date)}; ` +
+    `Адрес замера: ${monoAddress(item.address)}; ` +
+    `Ответственный менеджер: ${mdValue(item.manager_name)}; ` +
+    `Бюджет: ${mdValue(item.budget)}; ` +
+    `Продукт: ${mdValue(item.product)}; ` +
+    `Имя клиента: ${mdValue(item.contact_name)}; ` +
+    `№ телефона клиента: ${mdValue(item.contact_phones)}; ` +
+    `№ договора: ${mdValue(item.contract_number)}; ` +
+    `[Бот] Не принято: ${mdValue(item.bot_not_accepted)}; ` +
     `Ссылка на сделку: ${item.lead_link}\n\n`
   );
 }
 
 function formatCorrectionDetail(item) {
   return (
+    remeasureCardPrefix(item) +
     `${mdField("Дата замера", item.measure_date)}\n` +
     `${mdMonoField("Адрес замера", item.address)}\n` +
     `${mdField("Ответственный менеджер", item.manager_name)}\n` +
@@ -4706,7 +4895,8 @@ async function searchAndPresentCorrections(
 
   await send(
     message,
-    buttons
+    buttons,
+    { markdown: true }
   );
 
   return false;
@@ -4716,15 +4906,19 @@ async function searchAndPresentCorrections(
 // ============================================================
 
 function formatMeasurementLine(item, index) {
+  const mapsLink = yandexMapsLink(item.address);
+
   return (
     `${index + 1}. ` +
-    `№ договора: ${item.contract_number || "—"}; ` +
-    `Дата замера: ${item.measure_date || "—"}; ` +
-    `Время замера: ${item.measure_time || "—"}; ` +
-    `Адрес замера: ${mono(item.address)}; ` +
-    `Продукт: ${item.product || "—"}; ` +
-    `Имя контакта: ${item.contact_name || "—"}; ` +
-    `№ телефона (-ов) контакта: ${mono(item.contact_phones)}; ` +
+    remeasureLinePrefix(item) +
+    `№ договора: ${mdValue(item.contract_number)}; ` +
+    `Дата замера: ${mdValue(item.measure_date)}; ` +
+    `Время замера: ${mdValue(item.measure_time)}; ` +
+    `Адрес замера: ${monoAddress(item.address)}; ` +
+    (mapsLink ? `[📍 Перейти на яндекс карты](${mapsLink}); ` : "") +
+    `Продукт: ${mdValue(item.product)}; ` +
+    `Имя контакта: ${mdValue(item.contact_name)}; ` +
+    `№ телефона (-ов) контакта: ${mdValue(item.contact_phones)}; ` +
     `Ссылка на сделку: ${item.lead_link}\n\n`
   );
 }
@@ -4743,15 +4937,234 @@ async function searchAndPresentMeasurements(send, engineerName) {
 // ОБРАБОТКА ТЕКСТА/КНОПКИ ОТ ПОЛЬЗОВАТЕЛЯ
 // ============================================================
 
+// Зависимости сценария «Проверить проект» (projectCheck.js).
+const projectCheckContext = {
+  AMOCRM_SUBDOMAIN,
+  FIELD: {
+    MEASURE_DATE: MEASURE_DATE_FIELD_ID,
+    ADDRESS: ADDRESS_FIELD_ID,
+    DISCOUNT: DISCOUNT_FIELD_ID,
+    PRODUCT: PRODUCT_FIELD_ID,
+    CONTRACT_NUMBER: CONTRACT_NUMBER_FIELD_ID
+  },
+  getLead,
+  getContact,
+  getMainContactId,
+  getContactPhones,
+  getFieldValueJoined,
+  formatDateFieldValue,
+  getUserName,
+  leadBelongsToEngineer,
+  loadAllTasksPaginated,
+  senseiCompleteTask,
+  addLeadNote,
+  waitForTaskOfType,
+  sanitizeForMarkdown,
+  showMainMenu: (send) => send(MAIN_MENU_TEXT, MAIN_MENU_BUTTONS)
+};
+
+// ------------------------------------------------------------
+// ОТПРАВКА ЗАМЕРА НА САЙТ (POST JSON) → ссылка на замер
+// ------------------------------------------------------------
+// Включается только в тестовом экземпляре (задан BOT_INSTANCE_PREFIX) либо если
+// явно задан MEASUREMENT_IMPORT_URL — чтобы боевой бот не отправлял данные на сайт.
+const MEASUREMENT_IMPORT_URL =
+  process.env.MEASUREMENT_IMPORT_URL ||
+  (INSTANCE_PREFIX ? measureImport.DEFAULT_URL : "");
+
+// Возвращает ссылку на замер либо "" (отправка выключена или не удалась — сценарий идёт дальше).
+// Паспорт замера по сделке: ссылка с сайта и id примечания (в памяти процесса).
+const measurementPassports = {};
+
+// Проверка на сайте после "Отчет загружен 2.0" включается, когда задан MEASUREMENT_FINISH_URL.
+const MEASUREMENT_FINISH_URL = process.env.MEASUREMENT_FINISH_URL || "";
+
+// Логин инженера на сайте = e-mail пользователя amoCRM с таким именем.
+let amoCrmUsersByNameCache = null;
+
+async function getEngineerLogin(engineerName) {
+  const wanted = String(engineerName || "").trim().toLowerCase();
+
+  if (!wanted) {
+    return "";
+  }
+
+  if (!amoCrmUsersByNameCache) {
+    const response = await amoCrmGet(
+      `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/api/v4/users`,
+      { limit: 250 }
+    );
+
+    if (response.status !== 200 || !response.data || !response.data._embedded) {
+      throw new Error(`amoCRM users HTTP ${response.status}`);
+    }
+
+    amoCrmUsersByNameCache = {};
+
+    for (const user of response.data._embedded.users || []) {
+      if (user && user.name && user.email) {
+        amoCrmUsersByNameCache[String(user.name).trim().toLowerCase()] = String(user.email).trim();
+      }
+    }
+  }
+
+  return amoCrmUsersByNameCache[wanted] || "";
+}
+
+// "Отчет загружен 2.0": спрашивает сайт, загрузил ли инженер замерный лист 2.0,
+// и если ответ ок — закрывает задачу "Загруз. отчет(и)" с результатом "Отчет загружен".
+// onFail(текст) вызывается при любом отказе (кнопки показывает вызывающий код).
+// Возвращает true, если задача закрыта.
+async function completeReportV2({ send, leadId, reportTaskId, engineerName, onFail }) {
+  if (MEASUREMENT_FINISH_URL) {
+    const passport = measurementPassports[leadId];
+
+    if (!passport || !passport.url) {
+      await onFail(
+        "❌ Не нашёл ссылку на паспорт замера по этой сделке (бот мог перезапускаться). " +
+          "Загрузите отчёт обычным способом или вернитесь к замерам."
+      );
+
+      return false;
+    }
+
+    let employeeLogin = "";
+
+    try {
+      employeeLogin = await getEngineerLogin(engineerName);
+    } catch (error) {
+      console.error("[Замер → сайт] не удалось получить логин инженера:", error.message);
+    }
+
+    if (!employeeLogin) {
+      await onFail(
+        "❌ Не нашёл логин инженера «" + engineerName + "» в amoCRM. Обратитесь к администратору."
+      );
+
+      return false;
+    }
+
+    const check = await measureImport.checkMeasurementDone({
+      http: axios,
+      url: MEASUREMENT_FINISH_URL,
+      token: process.env.MEASUREMENT_IMPORT_TOKEN || "",
+      passportUrl: passport.url,
+      employeeLogin
+    });
+
+    if (!check.ok) {
+      await onFail(`❌ ${check.message}\nСсылка на паспорт: ${passport.url}`);
+
+      return false;
+    }
+
+    if (check.message) {
+      await send(`✅ ${check.message}`);
+    }
+
+    // Закрепляем примечание со ссылкой — только теперь.
+    try {
+      if (passport.noteId) {
+        await pinLeadNote(passport.noteId);
+      } else {
+        await addLeadNote(leadId, `Ссылка на замер: ${passport.url}`);
+      }
+    } catch (error) {
+      console.error("[Замер → сайт] не удалось закрепить примечание со ссылкой:", error.message);
+    }
+  }
+
+  try {
+    await senseiCompleteTask(leadId, reportTaskId, "Отчет загружен");
+  } catch (error) {
+    console.error(
+      "Ошибка завершения задачи (Загруз. отчет(и), Отчет загружен 2.0):",
+      error.message
+    );
+
+    await onFail(
+      "❌ Не удалось завершить задачу в Sensei. Подробности есть в логах. " +
+        "Попробуйте ещё раз или обратитесь к администратору."
+    );
+
+    return false;
+  }
+
+  await send(
+    "Задача в amoCRM закрыта с результатом \"Отчет загружен\".\n" +
+      `Ссылка на сделку: https://${AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${leadId}`
+  );
+
+  return true;
+}
+
+async function sendMeasurementToSite(send, leadId) {
+  if (!MEASUREMENT_IMPORT_URL) {
+    return "";
+  }
+
+  let link = "";
+
+  try {
+    const result = await measureImport.importMeasurement({
+      ctx: {
+        FIELD: {
+          CONTRACT_NUMBER: CONTRACT_NUMBER_FIELD_ID,
+          ADDRESS: ADDRESS_FIELD_ID,
+          ENGINEER: ENGINEER_FIELD_ID,
+          CONTACT_EMAIL: CONTACT_EMAIL_FIELD_ID
+        },
+        getLead,
+        getContact,
+        getMainContactId,
+        getContactPhones,
+        getFieldValueJoined,
+        getUserName
+      },
+      leadId,
+      http: axios,
+      url: MEASUREMENT_IMPORT_URL,
+      token: process.env.MEASUREMENT_IMPORT_TOKEN || ""
+    });
+
+    link = result.link;
+  } catch (error) {
+    console.error("[Замер → сайт] ошибка отправки:", error.message);
+    await send("⚠️ Не удалось отправить данные замера на сайт. Подробности есть в логах. Сценарий продолжается без ссылки.");
+    return "";
+  }
+
+  // Примечание со ссылкой добавляем БЕЗ закрепления: закрепится оно только после
+  // кнопки "Отчет загружен 2.0" (и успешной проверки на сайте).
+  let noteId = null;
+
+  try {
+    const noteResponse = await addLeadNote(leadId, `Ссылка на замер: ${link}`, { pin: false });
+    const createdNotes =
+      noteResponse && noteResponse._embedded && Array.isArray(noteResponse._embedded.notes)
+        ? noteResponse._embedded.notes
+        : [];
+
+    noteId = createdNotes[0] && createdNotes[0].id ? createdNotes[0].id : null;
+  } catch (error) {
+    console.error("[Замер → сайт] не удалось добавить примечание со ссылкой:", error.message);
+  }
+
+  measurementPassports[leadId] = { url: link, noteId };
+
+  return link;
+}
+
 async function processUserMessage({
   text,
   userKey,
   userName,
   send,
+  sendImage,
   finish,
   imageUrls
 }) {
-  const trimmedText = (text || "").trim();
+  const trimmedText = normalizeMenuText(text);
 
   const currentEngineerName =
     String(
@@ -4804,7 +5217,8 @@ async function processUserMessage({
 
   const allowsFreeTextBesideButtons =
     !!userPendingBudgetEdit[userKey] ||
-    !!userPendingEmailEdit[userKey];
+    !!userPendingEmailEdit[userKey] ||
+    invoiceFlow.isActive(userKey);
 
   if (
     lastBotMessageForGuard &&
@@ -4813,7 +5227,7 @@ async function processUserMessage({
     !allowsFreeTextBesideButtons &&
     !(imageUrls && imageUrls.length > 0) &&
     trimmedText &&
-    !lastBotMessageForGuard.buttons.includes(trimmedText)
+    !lastBotMessageForGuard.buttons.some((button) => normalizeMenuText(button) === trimmedText)
   ) {
     await send(
       "⚠️ Пожалуйста, выберите один из предложенных вариантов ниже:"
@@ -4821,9 +5235,110 @@ async function processUserMessage({
 
     await send(
       lastBotMessageForGuard.text,
-      lastBotMessageForGuard.buttons
+      lastBotMessageForGuard.buttons,
+      lastBotMessageForGuard.options || undefined
     );
 
+    return;
+  }
+
+  // ------------------------------------------------------
+  // СОЗДАТЬ СЧЕТ (PayKeeper)
+  // ------------------------------------------------------
+
+  if (trimmedText === invoiceFlow.BUTTON_TEXT) {
+    resetUserState(userKey);
+    await invoiceFlow.start(userKey, send);
+    return;
+  }
+
+  // ------------------------------------------------------
+  // ПРОВЕРИТЬ ПРОЕКТ (задачи «Контроль пр-ка»)
+  // ------------------------------------------------------
+
+  if (trimmedText === projectCheck.BUTTON_TEXT) {
+    resetUserState(userKey);
+    await projectCheck.start({
+      ctx: projectCheckContext,
+      userKey,
+      engineerName: currentEngineerName,
+      send
+    });
+    return;
+  }
+
+  if (
+    await projectCheck.handle({
+      ctx: projectCheckContext,
+      userKey,
+      text: trimmedText,
+      send
+    })
+  ) {
+    return;
+  }
+
+  // ------------------------------------------------------
+  // ОТПРАВИТЬ ПРОЕКТ (задачи «Отправить проект»)
+  // ------------------------------------------------------
+
+  if (trimmedText === sendProject.BUTTON_TEXT) {
+    resetUserState(userKey);
+    await sendProject.start({
+      ctx: projectCheckContext,
+      userKey,
+      engineerName: currentEngineerName,
+      send
+    });
+    return;
+  }
+
+  if (
+    await sendProject.handle({
+      ctx: projectCheckContext,
+      userKey,
+      text: trimmedText,
+      send
+    })
+  ) {
+    return;
+  }
+
+  // ------------------------------------------------------
+  // СОГЛАСОВАТЬ ПРОЕКТ (задачи «Согласуй проект»)
+  // ------------------------------------------------------
+
+  if (trimmedText === approveProject.BUTTON_TEXT) {
+    resetUserState(userKey);
+    await approveProject.start({
+      ctx: projectCheckContext,
+      userKey,
+      engineerName: currentEngineerName,
+      send
+    });
+    return;
+  }
+
+  if (
+    await approveProject.handle({
+      ctx: projectCheckContext,
+      userKey,
+      text: trimmedText,
+      send
+    })
+  ) {
+    return;
+  }
+
+  if (
+    await invoiceFlow.handle({
+      userKey,
+      text: trimmedText,
+      send,
+      sendImage,
+      onExit: () => send(MAIN_MENU_TEXT, MAIN_MENU_BUTTONS)
+    })
+  ) {
     return;
   }
 
@@ -4920,6 +5435,49 @@ async function processUserMessage({
   // "Думает/отказ (передать менеджеру)")
   // ------------------------------------------------------
 
+  const pendingResultNote = userPendingResultNote[userKey];
+
+  if (pendingResultNote) {
+    if (!trimmedText) {
+      await send("Комментарий не может быть пустым. Укажите комментарий");
+
+      return;
+    }
+
+    try {
+      await addLeadNote(pendingResultNote.lead_id, trimmedText, { pin: false });
+    } catch (noteError) {
+      console.error(
+        "Не удалось добавить комментарий к сделке (результат замера):",
+        noteError.message
+      );
+
+      await send("❌ Не удалось сохранить комментарий в сделке. Отправьте комментарий ещё раз.");
+
+      return;
+    }
+
+    const buttonText = pendingResultNote.buttonText;
+
+    delete userPendingResultNote[userKey];
+    userResultNoteDone[userKey] = true;
+
+    // Продолжаем сценарий так, будто кнопка результата нажата сейчас.
+    await processUserMessage({
+      text: buttonText,
+      userKey,
+      userName,
+      send,
+      sendImage,
+      finish,
+      imageUrls
+    });
+
+    delete userResultNoteDone[userKey];
+
+    return;
+  }
+
   const pendingThinkingComment = userPendingThinkingComment[userKey];
 
   if (pendingThinkingComment) {
@@ -4959,7 +5517,8 @@ async function processUserMessage({
     try {
       await addLeadNote(
         pendingThinkingComment.lead_id,
-        comment
+        comment,
+        { pin: false }
       );
     } catch (noteError) {
       console.error(
@@ -4983,67 +5542,6 @@ async function processUserMessage({
       userKey,
       thinkingLeadId,
       thinkingContractNumber
-    );
-
-    return;
-  }
-
-  // ------------------------------------------------------
-  // ОЖИДАЕМ РЕЗУЛЬТАТ ОТЧЕТА (после кнопки "Завершить отчет")
-  // ------------------------------------------------------
-
-  const pendingReportFinishComment =
-    userPendingReportFinishComment[userKey];
-
-  if (pendingReportFinishComment) {
-    const comment = trimmedText;
-
-    if (!comment) {
-      await send(
-        "Комментарий не может быть пустым. Укажите результат отчета"
-      );
-
-      return;
-    }
-
-    try {
-      await addLeadNote(
-        pendingReportFinishComment.lead_id,
-        comment
-      );
-    } catch (noteError) {
-      console.error(
-        "Не удалось добавить комментарий к сделке (результат отчета):",
-        noteError.message
-      );
-    }
-
-    try {
-      await updateLeadCustomFields(
-        pendingReportFinishComment.lead_id,
-        { [ENGINEER_COMMENT_FIELD_ID]: comment }
-      );
-    } catch (fieldError) {
-      console.error(
-        "Не удалось записать комментарий в поле \"Комментарий инженера\":",
-        fieldError.message
-      );
-    }
-
-    const reportFinishLeadId = pendingReportFinishComment.lead_id;
-    const reportFinishTaskId = pendingReportFinishComment.report_task_id;
-    const reportFinishContractNumber =
-      pendingReportFinishComment.contract_number;
-
-    delete userPendingReportFinishComment[userKey];
-
-    await finishReportFlow(
-      send,
-      finish,
-      userKey,
-      reportFinishLeadId,
-      reportFinishTaskId,
-      reportFinishContractNumber
     );
 
     return;
@@ -5312,6 +5810,39 @@ async function processUserMessage({
   const pendingReportHub = userPendingReportHub[userKey];
 
   if (pendingReportHub) {
+    // "Отчет загружен 2.0" на экране "Загрузите фото замера".
+    if (parseTaggedButton(trimmedText, "Отчет загружен 2.0") !== null) {
+      const hubReturnButton = pendingReportHub.show_return_button !== false;
+
+      const closedFromHub = await completeReportV2({
+        send,
+        leadId: pendingReportHub.lead_id,
+        reportTaskId: pendingReportHub.report_task_id,
+        engineerName: currentEngineerName,
+        onFail: async (failText) => {
+          await send(failText);
+          await send(
+            `Загрузите фото замера${dealTagSuffix(pendingReportHub.contract_number, pendingReportHub.lead_id)}`,
+            buildReportHubButtons(pendingReportHub.lead_id, pendingReportHub.contract_number, hubReturnButton)
+          );
+        }
+      });
+
+      if (!closedFromHub) {
+        return;
+      }
+
+      delete userPendingReportHub[userKey];
+      delete userReportUploadFlags[userKey];
+
+      // Дальше — к списку задач "Загруз. отчет(и)", как после обычного завершения отчёта.
+      await send("⏳ Ищу другие задачи на загрузку отчета...");
+
+      await returnToReportList(send, finish, userKey, currentEngineerName);
+
+      return;
+    }
+
     if (
       trimmedText === "Вернуться к списку замеров"
     ) {
@@ -5384,7 +5915,7 @@ async function processUserMessage({
         await send(
           buildKindMismatchNote(invalidFiles, ["photo"]) ||
             "⚠️ Загрузите фото замера.",
-          ["Вернуться к списку замеров"]
+          buildReportHubButtons(pendingReportHub.lead_id, pendingReportHub.contract_number)
         );
 
         return;
@@ -5532,9 +6063,9 @@ if (uploaded > 0) {
 
     // Другой текст на этом экране — напоминаем про доступные кнопки.
     await send(
-  "Загрузите фото замера.",
-  ["Вернуться к списку замеров"]
-);
+      "Загрузите фото замера.",
+      buildReportHubButtons(pendingReportHub.lead_id, pendingReportHub.contract_number)
+    );
 
 return;
   }
@@ -5610,8 +6141,9 @@ return;
 
       // isFinishReportButton === true
 
-      await startReportFinishComment(
+      await finishReportFlow(
         send,
+        finish,
         userKey,
         pendingMeasureSheet.lead_id,
         pendingMeasureSheet.report_task_id,
@@ -5826,8 +6358,9 @@ return;
         return;
       }
 
-      await startReportFinishComment(
+      await finishReportFlow(
         send,
+        finish,
         userKey,
         pendingVideo.lead_id,
         pendingVideo.report_task_id,
@@ -6908,9 +7441,12 @@ if (
       contract_number: stored.contract_number
     };
 
+    const measurementLink = await sendMeasurementToSite(send, stored.lead_id);
+
     await send(
       "Укажите результат замера" +
-        dealTagSuffix(stored.contract_number, stored.lead_id),
+        dealTagSuffix(stored.contract_number, stored.lead_id) +
+        (measurementLink ? `\nСсылка на замер: ${measurementLink}` : ""),
       [
         "Заключен договор",
         "Нужны КП и/или черновой проект",
@@ -6970,6 +7506,17 @@ if (
       );
 
       await finish();
+
+      return;
+    }
+
+    if (!userResultNoteDone[userKey]) {
+      userPendingResultNote[userKey] = {
+        lead_id: stored.lead_id,
+        buttonText: trimmedText
+      };
+
+      await send("Укажите комментарий");
 
       return;
     }
@@ -7153,6 +7700,17 @@ return;
       return;
     }
 
+    if (!userResultNoteDone[userKey]) {
+      userPendingResultNote[userKey] = {
+        lead_id: stored.lead_id,
+        buttonText: trimmedText
+      };
+
+      await send("Укажите комментарий");
+
+      return;
+    }
+
     try {
       await senseiCompleteTask(
         stored.lead_id,
@@ -7292,7 +7850,7 @@ return;
     if (!stored) {
       await send(
         "⚠️ Это кнопка из уже неактуального сообщения — сессия обновилась. " +
-          "Пожалуйста, начните заново: нажмите «Загрузить фотоотчет»."
+          "Пожалуйста, начните заново: нажмите «Загрузить отчет»."
       );
 
       await finish();
@@ -7329,6 +7887,85 @@ return;
       stored.contract_number,
       { showReturnToListButton: false }
     );
+
+    return;
+  }
+
+  // ------------------------------------------------------
+  // Отчет загружен 2.0
+  // (кнопка после фото договора / "Думает" / выбора по КП): сразу закрывает
+  // задачу "Загруз. отчет(и)" с результатом "Отчет загружен", без загрузки файлов.
+  // ------------------------------------------------------
+
+  const reportDoneTagId = parseTaggedButton(
+    trimmedText,
+    "Отчет загружен 2.0"
+  );
+
+  if (reportDoneTagId !== null) {
+    const stored = userPendingReportStart[userKey];
+
+    if (!stored) {
+      await send(
+        "⚠️ Это кнопка из уже неактуального сообщения — сессия обновилась. " +
+          "Пожалуйста, начните заново: нажмите «Провести замер»."
+      );
+
+      await finish();
+
+      return;
+    }
+
+    const reportTask = await findExistingTaskOfType(
+      stored.lead_id,
+      REPORT_TASK_TYPE_ID
+    );
+
+    if (!reportTask) {
+      await send(
+        "❌ Не нашёл задачу «Загруз. отчет(и)» в этой сделке. " +
+          "Проверьте сделку в amoCRM вручную или обратитесь к администратору."
+      );
+
+      delete userPendingReportStart[userKey];
+
+      await finish();
+
+      return;
+    }
+
+    const closedV2 = await completeReportV2({
+      send,
+      leadId: stored.lead_id,
+      reportTaskId: Number(reportTask.id),
+      engineerName: currentEngineerName,
+      onFail: (failText) =>
+        sendReportStartButtons(send, stored.lead_id, stored.contract_number, failText)
+    });
+
+    if (!closedV2) {
+      return;
+    }
+
+    delete userPendingReportStart[userKey];
+
+    if (!currentEngineerName) {
+      await finish();
+
+      return;
+    }
+
+    // Дальше — к списку задач на проведение замера (как после "Вернуться к проведению замеров").
+    userLastSearchMode[userKey] = "conduct";
+
+    await send("⏳ Проверяю задачи на проведение замера...");
+
+    const shouldFinishAfterReport =
+      await searchAndPresentConductMeasurements(send, currentEngineerName);
+
+    if (shouldFinishAfterReport) {
+      await finish();
+    }
 
     return;
   }
@@ -7832,6 +8469,9 @@ await processUserMessage({
       )
   ),
 
+  sendImage: (buffer, filename) =>
+    sendDirectImage(directId, buffer, filename),
+
   finish: async () => {},
 
   imageUrls
@@ -7900,7 +8540,9 @@ const designerBotContext = {
   YANDEX_DISK_ROOT_FOLDER
 };
 
-designerBot.init(app, designerBotContext);
+if (!DESIGNER_BOT_DISABLED) {
+  designerBot.init(app, designerBotContext);
+}
 
 // Бот производства теперь отдельный процесс (productionBotServer.js,
 // своё PM2-приложение, свой порт) — см. комментарий в начале этого файла
@@ -7955,8 +8597,12 @@ async function startServer() {
 
   await loadAmoCrmTokensFromRedis();
 await loadAmoMessengerTokensFromRedis();
-  await designerBot.loadTokens(designerBotContext);
-  designerBot.startSchedulers(designerBotContext);
+  if (!DESIGNER_BOT_DISABLED) {
+    await designerBot.loadTokens(designerBotContext);
+    designerBot.startSchedulers(designerBotContext);
+  } else {
+    console.log("Бот проектировщиков в этом экземпляре отключён (DISABLE_DESIGNER_BOT=1).");
+  }
 
   app.listen(
     PORT,

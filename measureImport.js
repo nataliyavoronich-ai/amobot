@@ -1,0 +1,172 @@
+// ============================================================
+// Отправка данных проведённого замера на сайт (POST JSON) и получение ссылки.
+// Вызывается из server.js после «Замер состоялся», когда в сделке уже появилась
+// задача «Рез-т замера(и)». Все обращения к amoCRM идут через переданный ctx,
+// поэтому модуль проверяется на заглушках (measureImport.test.js).
+// ============================================================
+
+const DEFAULT_URL = "https://nzlmk.ru/local/measurement/workspace.php/api/integrations/amo/passports";
+const TIMEOUT_MS = 20000;
+
+// Корректный e-mail для отправки: берём первый адрес, где есть «@»; иначе пусто.
+function pickEmail(rawValue) {
+  const candidates = String(rawValue || "")
+    .split(/[,;\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  return candidates.find((item) => item.includes("@")) || "";
+}
+
+// Ответственный и инженер сделки (без пустых и повторов).
+function uniqueNames(names) {
+  const result = [];
+
+  for (const name of names) {
+    const clean = String(name || "").trim();
+
+    if (clean && !result.includes(clean)) {
+      result.push(clean);
+    }
+  }
+
+  return result;
+}
+
+// Собирает JSON из сделки: ctx.getLead / getContact / getMainContactId / getContactPhones /
+// getFieldValueJoined / getUserName, ctx.FIELD.{CONTRACT_NUMBER, ADDRESS, ENGINEER, CONTACT_EMAIL}.
+async function buildPayload(ctx, leadId) {
+  const lead = await ctx.getLead(leadId);
+
+  if (!lead) {
+    throw new Error(`Не удалось получить сделку ${leadId}`);
+  }
+
+  let contact = null;
+  const contactId = ctx.getMainContactId(lead);
+
+  if (contactId) {
+    contact = await ctx.getContact(contactId);
+  }
+
+  const phones = contact ? ctx.getContactPhones(contact) : [];
+  const email = contact ? pickEmail(ctx.getFieldValueJoined(contact, ctx.FIELD.CONTACT_EMAIL)) : "";
+  const responsibleName = await ctx.getUserName(lead.responsible_user_id);
+  const engineerName = ctx.getFieldValueJoined(lead, ctx.FIELD.ENGINEER);
+
+  return {
+    contractNo: ctx.getFieldValueJoined(lead, ctx.FIELD.CONTRACT_NUMBER),
+    address: ctx.getFieldValueJoined(lead, ctx.FIELD.ADDRESS),
+    client: (contact && contact.name) || "",
+    phone: phones.join(", "),
+    email,
+    assignedEmployees: uniqueNames([responsibleName, engineerName])
+  };
+}
+
+// Достаёт ссылку из ответа сайта: строка с адресом, либо поле url/link/href, либо
+// первая строка-адрес где угодно в JSON.
+function extractLink(data) {
+  const urlPattern = /https?:\/\/[^\s"'<>]+/i;
+
+  if (typeof data === "string") {
+    const match = data.match(urlPattern);
+    return match ? match[0] : "";
+  }
+
+  if (!data || typeof data !== "object") {
+    return "";
+  }
+
+  for (const key of ["url", "link", "href", "measurementUrl", "measurement_url"]) {
+    if (typeof data[key] === "string" && urlPattern.test(data[key])) {
+      return data[key].match(urlPattern)[0];
+    }
+  }
+
+  for (const value of Object.values(data)) {
+    const found = extractLink(value);
+
+    if (found) {
+      return found;
+    }
+  }
+
+  return "";
+}
+
+// Отправляет замер и возвращает ссылку. http — axios-подобный объект (post).
+// token — ключ доступа к API сайта (из настроек сервера, в код не записывается): уходит
+// в заголовке Authorization: Bearer <token>.
+async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL, token = "" }) {
+  const payload = await buildPayload(ctx, leadId);
+
+  console.log("[Замер → сайт] отправка:", JSON.stringify(payload));
+
+  const headers = { "Content-Type": "application/json" };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const response = await http.post(url, payload, {
+    headers,
+    timeout: TIMEOUT_MS,
+    validateStatus: () => true
+  });
+
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`сайт ответил HTTP ${response.status}: ${JSON.stringify(response.data).slice(0, 300)}`);
+  }
+
+  const link = extractLink(response.data);
+
+  if (!link) {
+    throw new Error(`в ответе сайта нет ссылки: ${JSON.stringify(response.data).slice(0, 300)}`);
+  }
+
+  console.log("[Замер → сайт] ссылка получена:", link);
+
+  return { link, payload };
+}
+
+// Спрашивает сайт, загрузил ли инженер замерный лист 2.0 по паспорту.
+// Успех — ответ со status "distribution". Любой другой ответ — отказ, а полный текст
+// ошибки (message) возвращается как есть, чтобы показать его инженеру.
+async function checkMeasurementDone({ http, url, token = "", passportUrl, employeeLogin }) {
+  const headers = { "Content-Type": "application/json" };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const payload = { passportUrl, employeeLogin };
+
+  console.log("[Замер → сайт] проверка завершения:", JSON.stringify(payload));
+
+  let response;
+
+  try {
+    response = await http.post(url, payload, { headers, timeout: TIMEOUT_MS, validateStatus: () => true });
+  } catch (error) {
+    return { ok: false, message: `Сайт не отвечает: ${error.message}` };
+  }
+
+  const data = response.data;
+
+  if (response.status >= 200 && response.status < 300 && data && data.status === "distribution") {
+    return { ok: true, message: String(data.message || ""), url: data.url || passportUrl };
+  }
+
+  let message = "";
+
+  if (data && typeof data === "object") {
+    message = String(data.message || data.error || JSON.stringify(data));
+  } else {
+    message = String(data || `HTTP ${response.status}`).slice(0, 500);
+  }
+
+  return { ok: false, message, error: data && data.error ? String(data.error) : "" };
+}
+
+module.exports = { checkMeasurementDone, importMeasurement, buildPayload, extractLink, pickEmail, uniqueNames, DEFAULT_URL };
