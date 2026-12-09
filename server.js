@@ -145,16 +145,34 @@ const MOSCOW_OFFSET_MS = 3 * 60 * 60 * 1000;
 
 const MAIN_MENU_TEXT = "Выберите задачу для выполнения:";
 
-const MAIN_MENU_BUTTONS = [
-  "Подтвердить замер",
-  "Провести замер",
-  "Загрузить фотоотчет",
-  "Внести правки",
-  "Проверить проект",
-  "Отправить проект",
-  "Согласовать проект",
-  "Создать счет"
+// text — внутреннее название кнопки (по нему работает вся логика бота),
+// display — то, что видит пользователь (со смайлом). Входящий текст кнопки
+// приводится к внутреннему названию функцией normalizeMenuText.
+const MAIN_MENU_ITEMS = [
+  { text: "Подтвердить замер", display: "✅ Подтвердить замер" },
+  { text: "Провести замер", display: "📏 Провести замер" },
+  { text: "Загрузить фотоотчет", display: "📷 Загрузить отчет" },
+  { text: "Внести правки", display: "✏️ Внести правки" },
+  { text: "Проверить проект", display: "🔎 Проверить проект" },
+  { text: "Отправить проект", display: "📨 Отправить проект" },
+  { text: "Согласовать проект", display: "🤝 Согласовать проект" },
+  { text: "Создать счет", display: "💵 Создать счет" }
 ];
+
+const MAIN_MENU_BUTTONS = MAIN_MENU_ITEMS.map((item) => item.display);
+
+// Невидимый признак оформления смайла (U+FE0F) мессенджер может отбросить — сравниваем без него.
+function stripEmojiVariation(text) {
+  return String(text || "").split("\uFE0F").join("");
+}
+
+// «✅ Подтвердить замер» → «Подтвердить замер». Остальной текст не меняется.
+function normalizeMenuText(text) {
+  const clean = stripEmojiVariation(text).trim();
+  const item = MAIN_MENU_ITEMS.find((entry) => stripEmojiVariation(entry.display) === clean);
+
+  return item ? item.text : String(text || "").trim();
+}
 
 // ============================================================
 // КОМАНДЫ ЗАПУСКА/ПЕРЕЗАПУСКА АЛГОРИТМА
@@ -696,7 +714,21 @@ function todayMoscowDateText() {
 // ПОЛУЧЕНИЕ AMOCRM ACCESS TOKEN
 // ============================================================
 
-async function refreshAmoCrmToken() {
+// Если несколько запросов одновременно получили 401, токен обновляется один раз:
+// остальные ждут результат (повторное обновление тем же refresh-токеном его отзывает).
+let amoCrmRefreshInFlight = null;
+
+function refreshAmoCrmToken() {
+  if (!amoCrmRefreshInFlight) {
+    amoCrmRefreshInFlight = refreshAmoCrmTokenOnce().finally(() => {
+      amoCrmRefreshInFlight = null;
+    });
+  }
+
+  return amoCrmRefreshInFlight;
+}
+
+async function refreshAmoCrmTokenOnce() {
   if (!amocrmRefreshToken) {
     throw new Error(
       "AMOCRM_REFRESH_TOKEN не задан"
@@ -5033,7 +5065,7 @@ async function processUserMessage({
   finish,
   imageUrls
 }) {
-  const trimmedText = (text || "").trim();
+  const trimmedText = normalizeMenuText(text);
 
   const currentEngineerName =
     String(
@@ -5096,7 +5128,7 @@ async function processUserMessage({
     !allowsFreeTextBesideButtons &&
     !(imageUrls && imageUrls.length > 0) &&
     trimmedText &&
-    !lastBotMessageForGuard.buttons.includes(trimmedText)
+    !lastBotMessageForGuard.buttons.some((button) => normalizeMenuText(button) === trimmedText)
   ) {
     await send(
       "⚠️ Пожалуйста, выберите один из предложенных вариантов ниже:"
@@ -7686,7 +7718,7 @@ return;
     if (!stored) {
       await send(
         "⚠️ Это кнопка из уже неактуального сообщения — сессия обновилась. " +
-          "Пожалуйста, начните заново: нажмите «Загрузить фотоотчет»."
+          "Пожалуйста, начните заново: нажмите «Загрузить отчет»."
       );
 
       await finish();

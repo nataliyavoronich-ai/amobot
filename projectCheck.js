@@ -126,13 +126,29 @@ function formatCard(f, item) {
 
 // ---------- поиск ----------
 
-async function loadItem(ctx, task) {
-  const lead = await ctx.getLead(task.entity_id);
+// Параллельная обработка списка не более `limit` элементов одновременно, порядок результатов сохраняется.
+async function mapLimit(list, limit, fn) {
+  const results = new Array(list.length);
+  let next = 0;
 
-  if (!lead) {
-    return null;
+  async function worker() {
+    while (next < list.length) {
+      const index = next++;
+      results[index] = await fn(list[index], index);
+    }
   }
 
+  await Promise.all(Array.from({ length: Math.min(limit, list.length) }, worker));
+
+  return results;
+}
+
+// Сколько запросов к amoCRM делаем одновременно (лимит amoCRM — около 7 в секунду).
+const AMO_CONCURRENCY = 5;
+
+// Карточка по уже загруженной сделке: контакт и ответственный запрашиваются только здесь —
+// то есть только для сделок нужного инженера, а не для всех задач подряд.
+async function loadItem(ctx, task, lead) {
   let contactName = "";
   let contactPhones = [];
   const contactId = ctx.getMainContactId(lead);
@@ -178,26 +194,30 @@ async function findItems(ctx, engineerName, taskTypeId = TASK_TYPE_CONTROL) {
     { verbose: false, errorLabel: "project-check" }
   );
 
-  const items = [];
+  const suitable = tasks.filter(
+    (task) =>
+      task.entity_id &&
+      task.entity_type === "leads" &&
+      Number(task.task_type_id) === Number(taskTypeId) &&
+      task.is_completed === false
+  );
 
-  for (const task of tasks) {
-    if (
-      !task.entity_id ||
-      task.entity_type !== "leads" ||
-      Number(task.task_type_id) !== Number(taskTypeId) ||
-      task.is_completed !== false
-    ) {
-      continue;
+  // 1) Сделки грузим параллельно и сразу отбрасываем чужие.
+  const leads = await mapLimit(suitable, AMO_CONCURRENCY, (task) => ctx.getLead(task.entity_id));
+  const mine = [];
+
+  suitable.forEach((task, index) => {
+    const lead = leads[index];
+
+    if (lead && ctx.leadBelongsToEngineer(lead, engineerName)) {
+      mine.push({ task, lead });
     }
+  });
 
-    const loaded = await loadItem(ctx, task);
+  // 2) Контакт и менеджера запрашиваем только для сделок этого инженера.
+  const loaded = await mapLimit(mine, AMO_CONCURRENCY, ({ task, lead }) => loadItem(ctx, task, lead));
 
-    if (loaded && ctx.leadBelongsToEngineer(loaded.lead, engineerName)) {
-      items.push(loaded.item);
-    }
-  }
-
-  return items;
+  return loaded.map((entry) => entry.item);
 }
 
 // ---------- шаги ----------

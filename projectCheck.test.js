@@ -8,6 +8,7 @@ let waitResult = { id: 777 };
 let failSensei = false;
 let tasks;
 let leads;
+let contactCalls = 0;
 
 function resetWorld() {
   closed.length = 0;
@@ -28,7 +29,10 @@ const ctx = {
   AMOCRM_SUBDOMAIN: "zlmk",
   FIELD: { MEASURE_DATE: 1, ADDRESS: 2, DISCOUNT: 3, PRODUCT: 4, CONTRACT_NUMBER: 5 },
   getLead: async (id) => leads[id] || null,
-  getContact: async () => ({ name: "Клиент Клиентов" }),
+  getContact: async () => {
+    contactCalls++;
+    return { name: "Клиент Клиентов" };
+  },
   getMainContactId: () => 9,
   getContactPhones: () => ["+79990000000"],
   getFieldValueJoined: (lead, fieldId) => {
@@ -87,6 +91,7 @@ async function open(env) {
   assert.ok(r.text.includes("1. Дата замера: 01.12.2026; Адрес замера: `Москва, ул. Ленина＿5`;"));
   assert.ok(r.text.includes("Ссылка на сделку: https://zlmk.amocrm.ru/leads/detail/101; Ссылка на проект: https://disk.test/project-101.pdf"));
   assert.ok(!r.text.includes("Омск"), "чужие сделки не показываются");
+  assert.strictEqual(contactCalls, 2, "контакт запрашивается только для сделок своего инженера");
   assert.deepStrictEqual(r.buttons, ["М/1", "Д/2"]);
   assert.deepStrictEqual(r.options, { markdown: true });
 
