@@ -13,8 +13,9 @@ const mailer = require("./mailer");
 const BACK = "Назад";
 const BTN_EMAIL = "Отправить счет на e-mail";
 const BTN_QR = "Создать QR";
+const BTN_QR_LINK = "Создать ссылку на QR";
 const BTN_QR_EMAIL = "Отправить QR на e-mail";
-const ACTION_BUTTONS = [BTN_EMAIL, BTN_QR, BTN_QR_EMAIL, BACK];
+const ACTION_BUTTONS = [BTN_EMAIL, BTN_QR, BTN_QR_LINK, BTN_QR_EMAIL, BACK];
 
 const STEPS = ["amount", "name", "phone", "email", "contract", "actions"];
 
@@ -129,6 +130,24 @@ async function makeQr(url) {
   return QRCode.toBuffer(url, { type: "png", width: 600, margin: 2 });
 }
 
+// Ссылка на картинку QR: файл публикуется один раз на счёт (ctx.publishQr загружает
+// картинку на Яндекс.Диск и возвращает публичную ссылку).
+async function ensureQrLink(ctx, flow, png) {
+  const d = flow.data;
+
+  if (d.qrLink) {
+    return d.qrLink;
+  }
+
+  if (typeof ctx.publishQr !== "function") {
+    throw new Error("публикация QR не настроена");
+  }
+
+  d.qrLink = await ctx.publishQr(png, d.contract);
+
+  return d.qrLink;
+}
+
 async function doAction(ctx, flow, text) {
   const { send, sendImage } = ctx;
 
@@ -152,13 +171,42 @@ async function doAction(ctx, flow, text) {
       const png = await makeQr(invoice.url);
 
       await sendImage(png, "qr-oplata.png");
-      await send(`QR-код для оплаты (${money(flow.data.amount)}). Ссылка на оплату:\n${invoice.url}`, ACTION_BUTTONS);
+
+      let qrLink = "";
+
+      try {
+        qrLink = await ensureQrLink(ctx, flow, png);
+      } catch (linkError) {
+        console.error("[Счёт] не удалось получить ссылку на QR:", linkError.message);
+      }
+
+      if (qrLink) {
+        await send(`QR-код для оплаты (${money(flow.data.amount)}). Ссылка на QR:\n${qrLink}`, ACTION_BUTTONS);
+      } else {
+        // Запасной вариант: ссылку на QR получить не удалось — даём ссылку на оплату.
+        await send(`QR-код для оплаты (${money(flow.data.amount)}). Ссылка на оплату:\n${invoice.url}`, ACTION_BUTTONS);
+      }
     } catch (error) {
       console.error("[Счёт] не удалось отправить QR:", error.message);
       await send(
         `⚠️ Не удалось отправить QR-код. Ссылка на оплату (${money(flow.data.amount)}):\n${invoice.url}`,
         ACTION_BUTTONS
       );
+    }
+
+    return;
+  }
+
+  if (text === BTN_QR_LINK) {
+    try {
+      const invoice = await ensureInvoice(flow);
+      const png = await makeQr(invoice.url);
+      const qrLink = await ensureQrLink(ctx, flow, png);
+
+      await send(`Ссылка на QR для оплаты (${money(flow.data.amount)}):\n${qrLink}`, ACTION_BUTTONS);
+    } catch (error) {
+      console.error("[Счёт] ошибка создания ссылки на QR:", error.message);
+      await send(`❌ Не удалось создать ссылку на QR: ${error.message}`, ACTION_BUTTONS);
     }
 
     return;
@@ -224,7 +272,7 @@ async function start(userKey, send) {
 
 // Возвращает true, если сообщение обработано сценарием.
 // onExit() вызывается при «Назад» с первого шага — вернуть главное меню.
-async function handle({ userKey, text, send, sendImage, onExit }) {
+async function handle({ userKey, text, send, sendImage, publishQr, onExit }) {
   const flow = flows.get(userKey);
 
   if (!flow) {
@@ -232,7 +280,7 @@ async function handle({ userKey, text, send, sendImage, onExit }) {
   }
 
   const input = String(text || "").trim();
-  const ctx = { send, sendImage };
+  const ctx = { send, sendImage, publishQr };
 
   if (input === BACK) {
     const previous = PREVIOUS[flow.step];
@@ -248,6 +296,7 @@ async function handle({ userKey, text, send, sendImage, onExit }) {
       const old = flow.data.invoice;
 
       flow.data.invoice = null;
+      flow.data.qrLink = null;
       paykeeper.revokeInvoice(old.id).catch(() => {});
     }
 
