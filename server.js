@@ -1357,6 +1357,61 @@ async function ydGetFolderPublicUrl(path) {
 }
 
 // ============================================================
+// ПУБЛИКАЦИЯ КАРТИНКИ QR (сценарий "Создать счет")
+// ============================================================
+// Загружает PNG на Яндекс.Диск в папку "amoCRM/QR на оплату" и возвращает
+// публичную ссылку на файл.
+
+const QR_FOLDER_PATH = "amoCRM/QR на оплату";
+
+async function publishQrToYandexDisk(png, contractNumber) {
+  if (!YANDEX_DISK_TOKEN) {
+    throw new Error("YANDEX_DISK_TOKEN не задан в Environment Variables");
+  }
+
+  await ydEnsureFolderPath(QR_FOLDER_PATH);
+
+  const safeContract = String(contractNumber || "").replace(/[\\/:*?"<>|\s]+/g, "-");
+  const path = `${QR_FOLDER_PATH}/QR_${safeContract}_${Date.now()}.png`;
+
+  // Шаг 1: адрес для загрузки.
+  const uploadInfo = await ydRequestWithRetry(
+    () =>
+      axios.get("https://cloud-api.yandex.net/v1/disk/resources/upload", {
+        params: { path, overwrite: true },
+        headers: yandexDiskHeaders(),
+        timeout: 30000,
+        validateStatus: () => true
+      }),
+    `адрес загрузки "${path}"`
+  );
+
+  if (uploadInfo.status !== 200 || !uploadInfo.data || !uploadInfo.data.href) {
+    throw new Error(
+      `Яндекс.Диск: не получен адрес загрузки QR. HTTP ${uploadInfo.status}: ${JSON.stringify(uploadInfo.data)}`
+    );
+  }
+
+  // Шаг 2: сам файл.
+  const putResponse = await ydRequestWithRetry(
+    () =>
+      axios.put(uploadInfo.data.href, png, {
+        headers: { "Content-Type": "image/png" },
+        timeout: 60000,
+        maxBodyLength: Infinity,
+        validateStatus: () => true
+      }),
+    `загрузка QR "${path}"`
+  );
+
+  if (putResponse.status !== 201 && putResponse.status !== 202) {
+    throw new Error(`Яндекс.Диск: не удалось загрузить QR. HTTP ${putResponse.status}`);
+  }
+
+  return ydGetFolderPublicUrl(path);
+}
+
+// ============================================================
 // ОПРЕДЕЛЕНИЕ НОМЕРА СЛЕДУЮЩЕГО ФАЙЛА ДОГОВОРА
 // ============================================================
 
@@ -5336,6 +5391,7 @@ async function processUserMessage({
       text: trimmedText,
       send,
       sendImage,
+      publishQr: publishQrToYandexDisk,
       onExit: () => send(MAIN_MENU_TEXT, MAIN_MENU_BUTTONS)
     })
   ) {
