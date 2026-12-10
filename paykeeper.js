@@ -128,6 +128,42 @@ function billUrl(invoiceId) {
   return `${settings().server}/bill/${invoiceId}/`;
 }
 
+// Ищет в ответе PayKeeper ссылку на QR-код СБП (https://qr.nspk.ru/...). Формат ответа в
+// документации не описан, поэтому ищем ссылку по всему ответу.
+function extractSbpLink(data) {
+  const text = typeof data === "string" ? data : JSON.stringify(data || "");
+  const match = text.match(/https?:\/\/qr\.nspk\.ru\/[^\s"'<>\\]+/i);
+
+  return match ? match[0] : "";
+}
+
+// Ссылка на QR-код СБП для счёта: https://<сервер>/bill/<номер>/?pstype=sbp_default&returnFormat=json
+// (страница «Ссылка на QR-код оплаты» в личном кабинете PayKeeper).
+async function getSbpQrLink(invoiceId) {
+  const url = `${billUrl(invoiceId)}?pstype=sbp_default&returnFormat=json`;
+  const response = await axios.get(url, {
+    headers: { Accept: "application/json" },
+    timeout: 30000,
+    validateStatus: () => true
+  });
+
+  const body = typeof response.data === "string" ? response.data : JSON.stringify(response.data);
+
+  console.log(`[PayKeeper] ответ СБП-QR (HTTP ${response.status}):`, String(body).slice(0, 500));
+
+  if (response.status >= 400) {
+    throw new Error(`PayKeeper не выдал QR СБП (HTTP ${response.status})`);
+  }
+
+  const link = extractSbpLink(response.data);
+
+  if (!link) {
+    throw new Error("в ответе PayKeeper нет ссылки на QR СБП (проверьте, что оплата через СБП включена)");
+  }
+
+  return link;
+}
+
 // Отправить счёт на e-mail, указанный при создании.
 async function sendInvoice(invoiceId) {
   await post("/change/invoice/send/", { id: invoiceId });
@@ -138,4 +174,4 @@ async function revokeInvoice(invoiceId) {
   await post("/change/invoice/revoke/", { id: invoiceId });
 }
 
-module.exports = { createInvoice, sendInvoice, revokeInvoice, billUrl };
+module.exports = { createInvoice, sendInvoice, revokeInvoice, billUrl, getSbpQrLink, extractSbpLink };

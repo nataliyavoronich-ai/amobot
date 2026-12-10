@@ -130,22 +130,26 @@ async function makeQr(url) {
   return QRCode.toBuffer(url, { type: "png", width: 600, margin: 2 });
 }
 
-// Ссылка на картинку QR: файл публикуется один раз на счёт (ctx.publishQr загружает
-// картинку на Яндекс.Диск и возвращает публичную ссылку).
-async function ensureQrLink(ctx, flow, png) {
+// QR для оплаты. Основной вариант — QR СБП от PayKeeper (ссылка qr.nspk.ru, оплата в приложении
+// банка); если PayKeeper его не выдал — запасной QR со ссылкой на оплату счёта.
+// Возвращает { png, link, sbp, invoice }.
+async function buildQr(flow) {
+  const invoice = await ensureInvoice(flow);
   const d = flow.data;
 
-  if (d.qrLink) {
-    return d.qrLink;
+  if (!d.sbpLink) {
+    try {
+      d.sbpLink = await paykeeper.getSbpQrLink(invoice.id);
+    } catch (error) {
+      console.error("[Счёт] не удалось получить QR СБП:", error.message);
+    }
   }
 
-  if (typeof ctx.publishQr !== "function") {
-    throw new Error("публикация QR не настроена");
+  if (d.sbpLink) {
+    return { png: await makeQr(d.sbpLink), link: d.sbpLink, sbp: true, invoice };
   }
 
-  d.qrLink = await ctx.publishQr(png, d.contract);
-
-  return d.qrLink;
+  return { png: await makeQr(invoice.url), link: invoice.url, sbp: false, invoice };
 }
 
 async function doAction(ctx, flow, text) {
@@ -168,24 +172,15 @@ async function doAction(ctx, flow, text) {
     }
 
     try {
-      const png = await makeQr(invoice.url);
+      const qr = await buildQr(flow);
 
-      await sendImage(png, "qr-oplata.png");
+      await sendImage(qr.png, "qr-oplata.png");
 
-      let qrLink = "";
-
-      try {
-        qrLink = await ensureQrLink(ctx, flow, png);
-      } catch (linkError) {
-        console.error("[Счёт] не удалось получить ссылку на QR:", linkError.message);
-      }
-
-      if (qrLink) {
-        await send(`QR-код для оплаты (${money(flow.data.amount)}). Ссылка на QR:\n${qrLink}`, ACTION_BUTTONS);
-      } else {
-        // Запасной вариант: ссылку на QR получить не удалось — даём ссылку на оплату.
-        await send(`QR-код для оплаты (${money(flow.data.amount)}). Ссылка на оплату:\n${invoice.url}`, ACTION_BUTTONS);
-      }
+      // QR СБП — ссылка на QR; если СБП недоступен, как раньше — ссылка на оплату.
+      await send(
+        `QR-код для оплаты (${money(flow.data.amount)}). ${qr.sbp ? "Ссылка на QR" : "Ссылка на оплату"}:\n${qr.link}`,
+        ACTION_BUTTONS
+      );
     } catch (error) {
       console.error("[Счёт] не удалось отправить QR:", error.message);
       await send(
@@ -199,11 +194,19 @@ async function doAction(ctx, flow, text) {
 
   if (text === BTN_QR_LINK) {
     try {
-      const invoice = await ensureInvoice(flow);
-      const png = await makeQr(invoice.url);
-      const qrLink = await ensureQrLink(ctx, flow, png);
+      const qr = await buildQr(flow);
 
-      await send(`Ссылка на QR для оплаты (${money(flow.data.amount)}):\n${qrLink}`, ACTION_BUTTONS);
+      if (!qr.sbp) {
+        await send(
+          "❌ PayKeeper не выдал ссылку на QR СБП. Проверьте, что оплата через СБП включена, " +
+            `или используйте ссылку на оплату:\n${qr.invoice.url}`,
+          ACTION_BUTTONS
+        );
+
+        return;
+      }
+
+      await send(`Ссылка на QR для оплаты (${money(flow.data.amount)}):\n${qr.link}`, ACTION_BUTTONS);
     } catch (error) {
       console.error("[Счёт] ошибка создания ссылки на QR:", error.message);
       await send(`❌ Не удалось создать ссылку на QR: ${error.message}`, ACTION_BUTTONS);
@@ -226,8 +229,7 @@ async function sendQrByEmail(ctx, flow) {
   const d = flow.data;
 
   try {
-    const invoice = await ensureInvoice(flow);
-    const png = await makeQr(invoice.url);
+    const { png } = await buildQr(flow);
 
     await mailer.sendMail({
       to: d.email,
@@ -272,7 +274,7 @@ async function start(userKey, send) {
 
 // Возвращает true, если сообщение обработано сценарием.
 // onExit() вызывается при «Назад» с первого шага — вернуть главное меню.
-async function handle({ userKey, text, send, sendImage, publishQr, onExit }) {
+async function handle({ userKey, text, send, sendImage, onExit }) {
   const flow = flows.get(userKey);
 
   if (!flow) {
@@ -280,7 +282,7 @@ async function handle({ userKey, text, send, sendImage, publishQr, onExit }) {
   }
 
   const input = String(text || "").trim();
-  const ctx = { send, sendImage, publishQr };
+  const ctx = { send, sendImage };
 
   if (input === BACK) {
     const previous = PREVIOUS[flow.step];
@@ -296,7 +298,7 @@ async function handle({ userKey, text, send, sendImage, publishQr, onExit }) {
       const old = flow.data.invoice;
 
       flow.data.invoice = null;
-      flow.data.qrLink = null;
+      flow.data.sbpLink = null;
       paykeeper.revokeInvoice(old.id).catch(() => {});
     }
 

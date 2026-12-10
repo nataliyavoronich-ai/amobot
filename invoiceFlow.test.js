@@ -5,6 +5,7 @@ const path = require("path");
 const calls = [];
 let nextId = 1000;
 let failCreate = false;
+let failSbp = false;
 
 require.cache[require.resolve("./paykeeper")] = {
   id: path.resolve("./paykeeper.js"),
@@ -18,7 +19,12 @@ require.cache[require.resolve("./paykeeper")] = {
       return { id, url: `https://pk.test/bill/${id}/` };
     },
     sendInvoice: async (id) => calls.push(["send", id]),
-    revokeInvoice: async (id) => calls.push(["revoke", id])
+    revokeInvoice: async (id) => calls.push(["revoke", id]),
+    getSbpQrLink: async (id) => {
+      calls.push(["sbp", id]);
+      if (failSbp) throw new Error("нет QR");
+      return `https://qr.nspk.ru/TEST${id}`;
+    }
   }
 };
 
@@ -38,8 +44,6 @@ require.cache[require.resolve("./mailer")] = {
 };
 
 const flow = require("./invoiceFlow");
-const published = [];
-let failPublish = false;
 
 function makeEnv() {
   const out = [];
@@ -60,11 +64,6 @@ async function say(env, text) {
     text,
     send: env.send,
     sendImage: env.sendImage,
-    publishQr: async (buf, contract) => {
-      if (failPublish) throw new Error("Диск тест-ошибка");
-      published.push({ size: buf.length, contract });
-      return `https://disk.test/qr/${published.length}`;
-    },
     onExit: async () => (env.exited = true)
   });
   return env.out[env.out.length - 1];
@@ -116,18 +115,17 @@ async function say(env, text) {
   assert.strictEqual(r.text, "Выберите действие кнопкой.");
   assert.strictEqual(calls.length, 0);
 
-  // QR — в подписи ссылка на QR (а не на счёт)
+  // QR СБП: в подписи ссылка на QR (qr.nspk.ru), а не на счёт
   r = await say(env, "Создать QR");
-  assert.ok(r.text.includes("Ссылка на QR:\nhttps://disk.test/qr/1"));
-  assert.ok(!r.text.includes("pk.test"), "ссылки на счёт в подписи больше нет");
-  assert.strictEqual(published.length, 1);
-  assert.strictEqual(published[0].contract, "ДГ12/2026");
+  assert.ok(r.text.includes("Ссылка на QR:\nhttps://qr.nspk.ru/TEST1000"));
+  assert.ok(!r.text.includes("pk.test/bill"), "ссылки на счёт в подписи нет");
+  assert.strictEqual(calls.filter((c) => c[0] === "sbp").length, 1);
 
-  // «Создать ссылку на QR»: та же опубликованная картинка, повторно не загружается
+  // «Создать ссылку на QR»: та же ссылка, повторно у PayKeeper не запрашивается
   r = await say(env, "Создать ссылку на QR");
   assert.ok(r.text.includes("Ссылка на QR для оплаты"));
-  assert.ok(r.text.includes("https://disk.test/qr/1"));
-  assert.strictEqual(published.length, 1);
+  assert.ok(r.text.includes("https://qr.nspk.ru/TEST1000"));
+  assert.strictEqual(calls.filter((c) => c[0] === "sbp").length, 1);
   assert.strictEqual(calls[0][1].amount, 15000);
   assert.strictEqual(calls[0][1].phone, "+79991234567");
   assert.strictEqual(calls[0][1].contract, "ДГ12/2026");
@@ -136,8 +134,6 @@ async function say(env, text) {
   assert.strictEqual(env.images.length, 1);
   assert.ok(env.images[0].size > 500);
 
-  // публикация QR не удалась: «Создать QR» даёт запасную ссылку на оплату, «Создать ссылку на QR» — ошибку
-  // (для новой проверки сбрасываем кэш ссылки через «Назад» → «Договор» позже; здесь кэш уже есть)
   // QR на e-mail: отдельное письмо, тема и вложение; счёт тот же
   r = await say(env, "Отправить QR на e-mail");
   assert.ok(r.text.includes("✅ QR отправлен на client@mail.ru"));
@@ -171,13 +167,13 @@ async function say(env, text) {
   assert.ok(r.text.startsWith("❌ Не удалось создать счёт"));
   failCreate = false;
 
-  // после «Назад» счёт и ссылка на QR создаются заново; сбой публикации
-  failPublish = true;
+  // PayKeeper не выдал QR СБП: «Создать QR» — запасная ссылка на оплату, «Создать ссылку на QR» — сообщение
+  failSbp = true;
   r = await say(env, "Создать ссылку на QR");
-  assert.ok(r.text.startsWith("❌ Не удалось создать ссылку на QR"));
+  assert.ok(r.text.startsWith("❌ PayKeeper не выдал ссылку на QR СБП"));
   r = await say(env, "Создать QR");
-  assert.ok(r.text.includes("Ссылка на оплату:\nhttps://pk.test/bill/"), "запасной вариант: ссылка на оплату");
-  failPublish = false;
+  assert.ok(r.text.includes("Ссылка на оплату:\nhttps://pk.test/bill/"), "запасной вариант");
+  failSbp = false;
 
   // назад по всем шагам до выхода в меню
   for (const expected of ["Номер договора:", "E-mail клиента:", "Телефон:", "Фамилия Имя клиента:", "Сумма к оплате:"]) {
