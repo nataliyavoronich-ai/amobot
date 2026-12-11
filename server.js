@@ -4976,6 +4976,36 @@ const MEASUREMENT_IMPORT_URL =
 // Паспорт замера по сделке: ссылка с сайта и id примечания (в памяти процесса).
 const measurementPassports = {};
 
+// Паспорт замера из примечаний сделки ("Ссылка на замер: <url>"): запасной вариант, если
+// бот перезапускался и ссылка из памяти пропала. Берём самое новое подходящее примечание.
+async function findPassportInNotes(leadId) {
+  const response = await amoCrmGet(
+    `https://${AMOCRM_SUBDOMAIN}.amocrm.ru/api/v4/leads/${leadId}/notes`,
+    { limit: 250, "filter[note_type]": "common" }
+  );
+
+  if (response.status === 204) {
+    return null;
+  }
+
+  if (response.status !== 200 || !response.data || !response.data._embedded) {
+    throw new Error(`amoCRM notes HTTP ${response.status}`);
+  }
+
+  let best = null;
+
+  for (const note of response.data._embedded.notes || []) {
+    const text = note && note.params && typeof note.params.text === "string" ? note.params.text : "";
+    const match = text.match(/^\s*Ссылка на замер:\s*(https?:\/\/\S+)/);
+
+    if (match && (!best || Number(note.id) > Number(best.noteId))) {
+      best = { url: match[1], noteId: note.id };
+    }
+  }
+
+  return best;
+}
+
 // Проверка на сайте после "Отчет загружен 2.0" включается, когда задан MEASUREMENT_FINISH_URL.
 const MEASUREMENT_FINISH_URL = process.env.MEASUREMENT_FINISH_URL || "";
 
@@ -5020,7 +5050,19 @@ async function getEngineerLogin(engineerName) {
 // сделки остаются ссылки на Яндекс.Диск.
 async function completeReportV2({ send, leadId, reportTaskId, engineerName, onFail, viaBot = {} }) {
   if (MEASUREMENT_FINISH_URL) {
-    const passport = measurementPassports[leadId];
+    let passport = measurementPassports[leadId];
+
+    if (!passport || !passport.url) {
+      try {
+        passport = await findPassportInNotes(leadId);
+
+        if (passport) {
+          measurementPassports[leadId] = passport;
+        }
+      } catch (error) {
+        console.error("[Замер → сайт] не удалось найти ссылку в примечаниях:", error.message);
+      }
+    }
 
     if (!passport || !passport.url) {
       await onFail(
