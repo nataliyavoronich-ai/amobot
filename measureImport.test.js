@@ -100,6 +100,11 @@ const ctx = {
   assert.deepStrictEqual(checkCalls[0].body, { passportUrl: "https://nzlmk.ru/p/1", employeeLogin: "eng@example.com" });
   assert.strictEqual(checkCalls[0].options.headers.Authorization, "Bearer TKN");
 
+  check = await mi.checkMeasurementDone({ ...base, http: makeHttp(422, { error: "missing_measurement_media", message: "Не загружены фото/видео с замера." }) });
+  assert.strictEqual(check.ok, false);
+  assert.strictEqual(check.error, "missing_measurement_media");
+  assert.strictEqual(check.message, "Не загружены фото/видео с замера.");
+
   check = await mi.checkMeasurementDone({ ...base, http: makeHttp(422, { error: "no_sheets", message: "замерный лист отсутствует" }) });
   assert.strictEqual(check.ok, false);
   assert.strictEqual(check.message, "замерный лист отсутствует");

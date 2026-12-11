@@ -5015,7 +5015,10 @@ async function getEngineerLogin(engineerName) {
 // и если ответ ок — закрывает задачу "Загруз. отчет(и)" с результатом "Отчет загружен".
 // onFail(текст) вызывается при любом отказе (кнопки показывает вызывающий код).
 // Возвращает true, если задача закрыта.
-async function completeReportV2({ send, leadId, reportTaskId, engineerName, onFail }) {
+// viaBot — что инженер уже загрузил через бота ({ photo, video, measureSheet }): такие файлы
+// сайт не видит, поэтому отсутствие фото/видео на сайте тогда не считается ошибкой, а в полях
+// сделки остаются ссылки на Яндекс.Диск.
+async function completeReportV2({ send, leadId, reportTaskId, engineerName, onFail, viaBot = {} }) {
   if (MEASUREMENT_FINISH_URL) {
     const passport = measurementPassports[leadId];
 
@@ -5052,14 +5055,47 @@ async function completeReportV2({ send, leadId, reportTaskId, engineerName, onFa
       employeeLogin
     });
 
-    if (!check.ok) {
-      await onFail(`❌ ${check.message}\nСсылка на паспорт: ${passport.url}`);
+    const mediaMissing = !check.ok && check.error === "missing_measurement_media";
+    const mediaViaBot = Boolean(viaBot.photo || viaBot.video);
+
+    if (!check.ok && !(mediaMissing && mediaViaBot)) {
+      if (mediaMissing) {
+        // Нет фото/видео на сайте: предлагаем загрузить через бота или в замерник 2.0.
+        await onFail(
+          `❌ ${check.message || "Не загружены фото/видео с замера."}\n` +
+            "Загрузите фото и видео через бота (кнопка «Перейти к загрузке отчета») " +
+            "или в замерник 2.0 и затем нажмите «Отчет загружен 2.0».\n" +
+            `Ссылка на паспорт: ${passport.url}`
+        );
+      } else {
+        await onFail(`❌ ${check.message}\nСсылка на паспорт: ${passport.url}`);
+      }
 
       return false;
     }
 
-    if (check.message) {
+    if (check.ok && check.message) {
       await send(`✅ ${check.message}`);
+    }
+
+    // Файлы загружены в замерник 2.0 — в полях сделки ссылка на паспорт; то, что загружено
+    // через бота, остаётся со ссылкой на Яндекс.Диск.
+    const passportFields = {};
+
+    if (!viaBot.measureSheet) {
+      passportFields[MEASURE_SHEET_LINK_FIELD_ID] = passport.url;
+    }
+
+    if (!viaBot.photo) {
+      passportFields[PHOTO_LINK_FIELD_ID] = passport.url;
+    }
+
+    if (Object.keys(passportFields).length > 0) {
+      try {
+        await updateLeadCustomFields(leadId, passportFields);
+      } catch (error) {
+        console.error("[Замер → сайт] не удалось записать ссылку на паспорт в поля сделки:", error.message);
+      }
     }
 
     // Закрепляем примечание со ссылкой — только теперь.
@@ -5819,6 +5855,7 @@ async function processUserMessage({
         leadId: pendingReportHub.lead_id,
         reportTaskId: pendingReportHub.report_task_id,
         engineerName: currentEngineerName,
+        viaBot: { ...(userReportUploadFlags[userKey] || {}) },
         onFail: async (failText) => {
           await send(failText);
           await send(
