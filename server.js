@@ -1221,7 +1221,26 @@ async function ydRequestWithRetry(doRequest, label, maxAttempts = 3) {
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      return await doRequest();
+      const response = await doRequest();
+
+      // Яндекс.Диск иногда отвечает 500/502/503/504 или 429 (временный сбой) — повторяем;
+      // после последней попытки возвращаем ответ как есть, ошибку покажет вызывающий код.
+      if (
+        response &&
+        (response.status >= 500 || response.status === 429) &&
+        attempt < maxAttempts
+      ) {
+        console.log(
+          `Яндекс.Диск (${label}): ответ HTTP ${response.status}, ` +
+          `попытка ${attempt} из ${maxAttempts}. Повторяю...`
+        );
+
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+
+        continue;
+      }
+
+      return response;
     } catch (error) {
       lastError = error;
 
@@ -1304,17 +1323,21 @@ async function ydGetFolderPublicUrl(path) {
     );
   }
 
-  const response = await axios.put(
-    "https://cloud-api.yandex.net/v1/disk/resources/publish",
-    null,
-    {
-      params: {
-        path
-      },
-      headers: yandexDiskHeaders(),
-      timeout: 30000,
-      validateStatus: () => true
-    }
+  const response = await ydRequestWithRetry(
+    () =>
+      axios.put(
+        "https://cloud-api.yandex.net/v1/disk/resources/publish",
+        null,
+        {
+          params: {
+            path
+          },
+          headers: yandexDiskHeaders(),
+          timeout: 30000,
+          validateStatus: () => true
+        }
+      ),
+    `публикация "${path}"`
   );
 
   // 409 означает, что ресурс уже опубликован.
@@ -1329,17 +1352,21 @@ async function ydGetFolderPublicUrl(path) {
     );
   }
 
-   const infoResponse = await axios.get(
-    "https://cloud-api.yandex.net/v1/disk/resources",
-    {
-      params: {
-        path,
-        fields: "public_url"
-      },
-      headers: yandexDiskHeaders(),
-      timeout: 30000,
-      validateStatus: () => true
-    }
+  const infoResponse = await ydRequestWithRetry(
+    () =>
+      axios.get(
+        "https://cloud-api.yandex.net/v1/disk/resources",
+        {
+          params: {
+            path,
+            fields: "public_url"
+          },
+          headers: yandexDiskHeaders(),
+          timeout: 30000,
+          validateStatus: () => true
+        }
+      ),
+    `ссылка на "${path}"`
   );
 
   if (
