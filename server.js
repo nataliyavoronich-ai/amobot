@@ -4996,7 +4996,7 @@ async function findPassportInNotes(leadId) {
 
   for (const note of response.data._embedded.notes || []) {
     const text = note && note.params && typeof note.params.text === "string" ? note.params.text : "";
-    const match = text.match(/^\s*Ссылка на замер:\s*(https?:\/\/\S+)/);
+    const match = text.match(/^\s*(?:Ссылка на электронный паспорт объекта|Ссылка на замер):\s*(https?:\/\/\S+)/);
 
     if (match && (!best || Number(note.id) > Number(best.noteId))) {
       best = { url: match[1], noteId: note.id };
@@ -5145,7 +5145,7 @@ async function completeReportV2({ send, leadId, reportTaskId, engineerName, onFa
       if (passport.noteId) {
         await pinLeadNote(passport.noteId);
       } else {
-        await addLeadNote(leadId, `Ссылка на замер: ${passport.url}`);
+        await addLeadNote(leadId, `Ссылка на электронный паспорт объекта: ${passport.url}`);
       }
     } catch (error) {
       console.error("[Замер → сайт] не удалось закрепить примечание со ссылкой:", error.message);
@@ -5217,7 +5217,7 @@ async function sendMeasurementToSite(send, leadId) {
   let noteId = null;
 
   try {
-    const noteResponse = await addLeadNote(leadId, `Ссылка на замер: ${link}`, { pin: false });
+    const noteResponse = await addLeadNote(leadId, `Ссылка на электронный паспорт объекта: ${link}`, { pin: false });
     const createdNotes =
       noteResponse && noteResponse._embedded && Array.isArray(noteResponse._embedded.notes)
         ? noteResponse._embedded.notes
@@ -7527,7 +7527,7 @@ if (
     await send(
       "Укажите результат замера" +
         dealTagSuffix(stored.contract_number, stored.lead_id) +
-        (measurementLink ? `\nСсылка на замер: ${measurementLink}` : ""),
+        (measurementLink ? `\nСсылка на электронный паспорт объекта: ${measurementLink}` : ""),
       [
         "Заключен договор",
         "Нужны КП и/или черновой проект",
