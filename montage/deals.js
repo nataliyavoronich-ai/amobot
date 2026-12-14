@@ -265,7 +265,7 @@ async function dealLine(ctx, lead, mode) {
   }
 
   if (mode === "accept") {
-    return `${date}, ${address};${mapsPart} ${product}, ${mdSafe(contact.name)}, ${mdSafe(contact.phones[0] || "")}, ${contract}. ${await folderLink(ctx, lead, "Папка на яндекс-диске")}`;
+    return `${date}, ${address};${mapsPart} ${product}, ${mdSafe(contact.name)}, ${mdSafe(contact.phones[0] || "")}, ${contract}. ${await folderLink(ctx, lead, "Папка на яндекс-диске")} ${mdLink("Ссылка на сделку", leadUrl(ctx, lead))}`;
   }
 
   if (mode === "fixes") {

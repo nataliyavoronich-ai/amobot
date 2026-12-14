@@ -1034,7 +1034,7 @@ async function main() {
     // руководитель: ссылка на сделку и карты, кнопка «Не принято (без правок)»
     tasks.filter((t) => t.task_type_id === F.TASK_TYPE.ACCEPT_REPORT).forEach((t) => (t.is_completed = true));
     tasks.push({ id: 972, task_type_id: F.TASK_TYPE.ACCEPT_REPORT, is_completed: false, entity_id: 100, updated_at: NOW });
-    assert.match(await say(manager, "Принять отчет"), /ул\. Тестовая, 16.*\[📍 Перейти на яндекс карты\]\(https:\/\/yandex\.ru\/maps/);
+    assert.match(await say(manager, "Принять отчет"), /ул\. Тестовая, 16.*\[📍 Перейти на яндекс карты\]\(https:\/\/yandex\.ru\/maps.*\[Ссылка на сделку\]\(https:\/\/zlmk\.amocrm\.ru\/leads\/detail\/100\)/);
 
     const card = await say(manager, "1234");
 
