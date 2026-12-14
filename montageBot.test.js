@@ -212,6 +212,7 @@ const leads = {
       field(F.FIELD.ADDRESS, "ул. Тестовая, 16"),
       field(F.FIELD.TERMS, NOW),
       field(F.FIELD.PAYMENT_REMAINDER, 50000),
+      field(F.FIELD.ENGINEER_PHOTO, "https://passport.test/p/1"),
       field(F.SLOT_FIELDS[0].master, "Иванов Иван", 11)
     ]
   }
@@ -497,7 +498,7 @@ async function main() {
     const list = await say(foreman, "Загрузить отчет");
 
     assert.match(list, /Незавершённые монтажи:\nМонтажи в работе:\n1\) /);
-    assert.match(list, /`ул\. Тестовая, 16`; \[📍 Перейти на яндекс карты\]/);
+    assert.match(list, /`ул\. Тестовая, 16`; \[📍 Перейти на яндекс карты\]\(https:\/\/yandex\.ru\/maps[^)]*\); \[📷 Фотоотчет инженера\]\(https:\/\/passport\.test\/p\/1\);/);
     assert.deepStrictEqual(sent[0].buttons, ["🔧 1234"]);
 
     const card = await say(foreman, "🔧 1234");
@@ -611,7 +612,10 @@ async function main() {
   await check("T-9: правки — пробег, доп. работы, комментарий, КТУ, общее фото, завершение", async () => {
     tasks.push({ id: 902, task_type_id: F.TASK_TYPE.FIXES, is_completed: false, entity_id: 100, updated_at: NOW });
 
-    assert.match(await say(foreman, "Внести правки"), /Необходимо дополнить отчет/);
+    assert.match(
+      await say(foreman, "Внести правки"),
+      /Необходимо дополнить отчет[\s\S]*`ул\. Тестовая, 16`; \[📍 Перейти на яндекс карты\][^\n]*\[📷 Фотоотчет инженера\]\(https:\/\/passport\.test\/p\/1\);/
+    );
     assert.match(await say(foreman, "1234"), /Что нужно исправить\?/);
     assert.deepStrictEqual(sent[0].buttons, ["Завершить отчёт", "Добавить комментарий", "Загрузить общее фото", "Доп. работы", "Балл КТУ", "Пробег"]);
 
@@ -1008,7 +1012,6 @@ async function main() {
     assert.ok(notes.some((t) => t.startsWith("Ссылка на монтаж: https://disk.test/")), "нет примечания со ссылкой на монтаж");
 
     // фотоотчёт инженера (поле 543238)
-    leads[100].custom_fields_values.push(field(F.FIELD.ENGINEER_PHOTO, "https://passport.test/p/1"));
 
     tasks.push({ id: 970, task_type_id: F.TASK_TYPE.CONFIRM_MONTAGE, is_completed: false, entity_id: 100, complete_till: NOW, updated_at: NOW });
     await say(foreman, "Подтвердить монтаж");

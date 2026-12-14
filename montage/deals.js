@@ -248,18 +248,20 @@ async function dealLine(ctx, lead, mode) {
 
   const contact = await amo.getContactInfo(ctx, lead);
   const rawAddress = amo.fieldText(ctx, lead, FIELD.ADDRESS) || "—";
-  const address = mode === "report" ? monoAddress(rawAddress) : mdSafe(rawAddress);
+  const address = mode === "report" || mode === "fixes" ? monoAddress(rawAddress) : mdSafe(rawAddress);
   const date = mdSafe(mode === "confirm" || mode === "report" ? dateText(ctx, lead) : termsText(ctx, lead));
   const contract = contractLabel(ctx, lead);
   const maps = mapsLink(ctx, lead);
   const mapsPart = maps ? ` ${maps};` : "";
+  const photo = engineerPhotoLink(ctx, lead);
+  const photoPart = photo ? ` ${photo};` : "";
 
   if (mode === "confirm") {
     return `${date}, ${address};${mapsPart} ${product}, Кол-во этажей: ${floors}. ${mdSafe(contact.name)}, ${mdSafe(contact.phones.join(", "))}, ${contract}.`;
   }
 
   if (mode === "report") {
-    return `${date}, ${address};${mapsPart} ${product}, Кол-во этажей: ${floors}. ${mdSafe(contact.name)}, ${mdSafe(contact.phones[0] || "")}, ${contract}.`;
+    return `${date}, ${address};${mapsPart}${photoPart} ${product}, Кол-во этажей: ${floors}. ${mdSafe(contact.name)}, ${mdSafe(contact.phones[0] || "")}, ${contract}.`;
   }
 
   if (mode === "accept") {
@@ -267,7 +269,7 @@ async function dealLine(ctx, lead, mode) {
   }
 
   if (mode === "fixes") {
-    return `${date}, ${address};${mapsPart} ${product}, ${contract}. ${mdSafe(amo.fieldText(ctx, lead, FIELD.MASTER_COMMENT))}`;
+    return `${date}, ${address};${mapsPart}${photoPart} ${product}, ${contract}. ${mdSafe(amo.fieldText(ctx, lead, FIELD.MASTER_COMMENT))}`;
   }
 
   return number;
