@@ -493,15 +493,16 @@ async function main() {
     assert.ok(sent[0].buttons.includes("Загрузить отчет") && sent[0].buttons.includes("Уведомления"));
   });
 
-  await check("T-6: список («🔧») и карточка «Монтаж проведён»", async () => {
+  await check("T-6: список («🔧») и карточка «Загрузите отчет»", async () => {
     const list = await say(foreman, "Загрузить отчет");
 
     assert.match(list, /Незавершённые монтажи:\nМонтажи в работе:\n1\) /);
+    assert.match(list, /`ул\. Тестовая, 16`; \[📍 Перейти на яндекс карты\]/);
     assert.deepStrictEqual(sent[0].buttons, ["🔧 1234"]);
 
     const card = await say(foreman, "🔧 1234");
 
-    assert.match(card, /Монтаж проведён\.\nОстаток платежа: 50000\nАдрес объекта: ул\. Тестовая, 16/);
+    assert.match(card, /Загрузите отчет\.\nОстаток платежа: 50000\nАдрес объекта: `ул\. Тестовая, 16`\n\[📍 Перейти на яндекс карты\]/);
     assert.deepStrictEqual(sent[0].buttons, ["Перенос монтажа", "Промежуточный отчёт", "Монтаж завершён", "Доп хотелки"]);
   });
 
@@ -867,7 +868,7 @@ async function main() {
     await say(foreman, "Загрузить отчет");
     await say(foreman, "🔧 1234");
     assert.match(await say(foreman, "Доп хотелки"), /Укажите комментарий/);
-    assert.match(await say(foreman, "Хочу розетку"), /Информация отправлена[\s\S]*Монтаж проведён\./);
+    assert.match(await say(foreman, "Хочу розетку"), /Информация отправлена[\s\S]*Загрузите отчет\./);
     const lastCall = senseiCalls[senseiCalls.length - 1];
 
     assert.strictEqual(lastCall.url, "https://api.sensei.plus/v1/process/start/72111");
@@ -932,7 +933,7 @@ async function main() {
     // от предыдущего теста по этой сделке остался черновик — бот спрашивает, что делать
     await say(foreman, "Загрузить отчет");
     assert.match(await say(foreman, "🔧 555"), /Найден незавершенный отчет по договору № 555/);
-    assert.match(await say(foreman, "Начать заново"), /Монтаж проведён\./);
+    assert.match(await say(foreman, "Начать заново"), /Загрузите отчет\./);
     assert.match(await say(foreman, "Монтаж завершён"), /Акт клиентом подписан\?/);
 
     // уходим в меню — отчёт сохраняется как черновик
@@ -949,12 +950,12 @@ async function main() {
     // снова уходим и выбираем «Начать заново» — отчёт с самого начала
     await say(foreman, "Загрузить отчет");
     assert.match(await say(foreman, "🔧 555"), /Найден незавершенный отчет/);
-    assert.match(await say(foreman, "Начать заново"), /Монтаж проведён\./);
+    assert.match(await say(foreman, "Начать заново"), /Загрузите отчет\./);
     assert.deepStrictEqual(sent[0].buttons, ["Перенос монтажа", "Промежуточный отчёт", "Монтаж завершён", "Доп хотелки"]);
 
     // черновика больше нет: повторный вход сразу показывает карточку
     await say(foreman, "Загрузить отчет");
-    assert.match(await say(foreman, "🔧 555"), /Монтаж проведён\./);
+    assert.match(await say(foreman, "🔧 555"), /Загрузите отчет\./);
   });
 
   await check("задачи закрываются через API Sensei (element/task/complete), без токена — напрямую в amoCRM", async () => {
@@ -1015,7 +1016,7 @@ async function main() {
     const confirmCard = await say(foreman, "1234");
 
     assert.match(confirmCard, /\[📍 Перейти на яндекс карты\]\(https:\/\/yandex\.ru\/maps\/\?text=/);
-    assert.match(confirmCard, /\[Фотоотчет инженера\]\(https:\/\/passport\.test\/p\/1\)/);
+    assert.match(confirmCard, /\[📷 Фотоотчет инженера\]\(https:\/\/passport\.test\/p\/1\)/);
     tasks.find((t) => t.id === 970).is_completed = true;
 
     tasks.push({ id: 971, task_type_id: F.TASK_TYPE.MONTAGE_REPORT, is_completed: false, entity_id: 100, complete_till: NOW, updated_at: NOW });
@@ -1023,7 +1024,7 @@ async function main() {
 
     const reportCard = await say(foreman, "🔧 1234");
 
-    assert.match(reportCard, /Монтаж проведён\.[\s\S]*яндекс карты[\s\S]*Фотоотчет инженера/);
+    assert.match(reportCard, /Загрузите отчет\.[\s\S]*`ул\. Тестовая, 16`[\s\S]*яндекс карты[\s\S]*📷 Фотоотчет инженера/);
     tasks.find((t) => t.id === 971).is_completed = true;
     await say(foreman, "старт");
 

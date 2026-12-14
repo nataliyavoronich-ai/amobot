@@ -378,9 +378,9 @@ const STEPS = {
     await choice(
       env,
       state,
-      "Монтаж проведён.\n" +
+      "Загрузите отчет.\n" +
         (remainder > 0 ? `Остаток платежа: ${calc.fmt(remainder)}\n` : "") +
-        `Адрес объекта: ${mdSafe(amo.fieldText(ctx, lead, FIELD.ADDRESS) || "—")}\n` +
+        `Адрес объекта: ${deals.monoAddress(amo.fieldText(ctx, lead, FIELD.ADDRESS))}\n` +
         extraCardLines(ctx, lead) +
         `${deals.contractLabel(ctx, lead)}\n` +
         `Продукт: ${mdSafe(deals.productText(ctx, lead))}\n` +

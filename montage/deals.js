@@ -199,6 +199,11 @@ function mapsLink(ctx, lead) {
   return url ? mdLink("📍 Перейти на яндекс карты", url) : "";
 }
 
+// Моноширинный адрес (в тройных/одинарных апострофах markdown не бывает обратных кавычек внутри).
+function monoAddress(value) {
+  return `\`${String(value || "—").replace(/`/g, "'")}\``;
+}
+
 function leadUrl(ctx, lead) {
   return `https://${ctx.AMOCRM_SUBDOMAIN}.amocrm.ru/leads/detail/${lead.id}`;
 }
@@ -207,7 +212,7 @@ function leadUrl(ctx, lead) {
 function engineerPhotoLink(ctx, lead) {
   const url = amo.fieldText(ctx, lead, FIELD.ENGINEER_PHOTO);
 
-  return url ? mdLink("Фотоотчет инженера", url) : "";
+  return url ? mdLink("📷 Фотоотчет инженера", url) : "";
 }
 
 // Ссылка на папку «Монтаж» генерируется ботом (поле 557522 не используется).
@@ -242,7 +247,8 @@ async function dealLine(ctx, lead, mode) {
   }
 
   const contact = await amo.getContactInfo(ctx, lead);
-  const address = mdSafe(amo.fieldText(ctx, lead, FIELD.ADDRESS) || "—");
+  const rawAddress = amo.fieldText(ctx, lead, FIELD.ADDRESS) || "—";
+  const address = mode === "report" ? monoAddress(rawAddress) : mdSafe(rawAddress);
   const date = mdSafe(mode === "confirm" || mode === "report" ? dateText(ctx, lead) : termsText(ctx, lead));
   const contract = contractLabel(ctx, lead);
   const maps = mapsLink(ctx, lead);
@@ -307,6 +313,7 @@ module.exports = {
   folderLink,
   yandexMapsUrl,
   mapsLink,
+  monoAddress,
   leadUrl,
   engineerPhotoLink
 };
