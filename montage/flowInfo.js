@@ -216,7 +216,8 @@ function foremanReportText(ctx, period, entries) {
 
     lines.push(
       "",
-      `${deals.contractLabel(ctx, entry.lead)}${status.label ? ` ${status.label}` : ""}:`,
+      `**${deals.contractLabel(ctx, entry.lead)}**:`,
+      ...(status.label ? [status.label] : []),
       ...(status.comment ? [`Комментарий руководителя: ${mdSafe(status.comment)}`] : []),
       `Стоимость работ: ${calc.fmt(entry.slot.price)}`,
       `Баллов КТУ: ${calc.fmt(amo.ktuTotal(entry.slot))}`,

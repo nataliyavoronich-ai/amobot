@@ -727,7 +727,7 @@ async function main() {
     const out = await say(foreman, day);
 
     assert.match(out, /Кол-во выполненных монтажей: 1/);
-    assert.match(out, /\[Договор № 1234\]\(https:\/\/pdf\.test\/1234\.pdf\):/);
+    assert.match(out, /\*\*\[Договор № 1234\]\(https:\/\/pdf\.test\/1234\.pdf\)\*\*:/);
 
     await say(manager, "Отчет");
     await say(manager, "Выбрать период");
@@ -1079,19 +1079,19 @@ async function main() {
     tasks.filter((t) => t.task_type_id === F.TASK_TYPE.FIXES).forEach((t) => (t.is_completed = true));
     let out = await reportText();
 
-    assert.match(out, /\(https:\/\/pdf\.test\/1234\.pdf\) ❌ рекламация:\nКомментарий руководителя: Нет фото лестницы/);
+    assert.match(out, /\(https:\/\/pdf\.test\/1234\.pdf\)\*\*:\n❌ рекламация\nКомментарий руководителя: Нет фото лестницы/);
 
     // открыта задача на правки → ⏳
     tasks.push({ id: 973, task_type_id: F.TASK_TYPE.FIXES, is_completed: false, entity_id: 100, updated_at: NOW });
     out = await reportText();
-    assert.match(out, /\(https:\/\/pdf\.test\/1234\.pdf\) ⏳ правки:/);
+    assert.match(out, /\(https:\/\/pdf\.test\/1234\.pdf\)\*\*:\n⏳ правки\n/);
     assert.ok(!out.includes("рекламация"));
     tasks.find((t) => t.id === 973).is_completed = true;
 
     // флаг «Отчет принят» слота 1 → ✅
     leads[100].custom_fields_values.push({ field_id: F.SLOT_FIELDS[0].accepted, values: [{ value: true }] });
     out = await reportText();
-    assert.match(out, /\(https:\/\/pdf\.test\/1234\.pdf\) ✅ принят:/);
+    assert.match(out, /\(https:\/\/pdf\.test\/1234\.pdf\)\*\*:\n✅ принят\n/);
 
     ctx.amoCrmGet = baseGet;
   });
