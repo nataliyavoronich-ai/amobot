@@ -780,7 +780,7 @@ async function main() {
 
     const card = await say(foreman, "📐 777");
 
-    assert.match(card, /Лекала сняты[\s\S]*Монтаж каркаса[\s\S]*ул\. Ленина, 32[\s\S]*Договор № 777/);
+    assert.match(card, /Загрузите отчет\.\nМонтаж каркаса[\s\S]*`ул\. Ленина, 32`\n\[📍 Перейти на яндекс карты\][\s\S]*Договор № 777[\s\S]*Имя контакта/);
     assert.deepStrictEqual(sent[0].buttons, ["Лекала сняты", "Перенос выезда"]);
     assert.match(await say(foreman, "Перенос выезда"), /Укажите комментарий/);
 

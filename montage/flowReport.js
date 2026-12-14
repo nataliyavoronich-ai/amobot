@@ -316,13 +316,13 @@ const STEPS = {
     await choice(
       env,
       state,
-      `Лекала сняты\n` +
+      `Загрузите отчет.\n` +
         `Монтаж каркаса: ${await deals.folderLink(ctx, lead, "Папка на Яндекс Диске")}\n` +
-        `Адрес объекта: ${mdSafe(amo.fieldText(ctx, lead, FIELD.ADDRESS) || "—")}\n` +
+        `Адрес объекта: ${deals.monoAddress(amo.fieldText(ctx, lead, FIELD.ADDRESS))}\n` +
         extraCardLines(ctx, lead) +
         `${deals.contractLabel(ctx, lead)}\n` +
         `Продукт: ${mdSafe(deals.productText(ctx, lead))}\n` +
-        `Контакт: ${contact.name}\n` +
+        `Имя контакта: ${contact.name}\n` +
         `Телефон: ${contact.phone}`,
       ["Лекала сняты", "Перенос выезда"],
       "lekal_choice",
