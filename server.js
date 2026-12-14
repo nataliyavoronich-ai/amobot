@@ -3242,11 +3242,14 @@ async function findConductMeasurementTasks(engineerName) {
 }
 
 function formatConductMeasurementLine(item, index) {
+  const mapsLink = yandexMapsLink(item.address);
+
   return (
     `${index + 1}. ` +
     remeasureLinePrefix(item) +
     `Дата замера: ${mdValue(item.measure_date)}; ` +
     `Адрес замера: ${monoAddress(item.address)}; ` +
+    (mapsLink ? `[📍 Перейти на яндекс карты](${mapsLink}); ` : "") +
     `Ответственный менеджер: ${mdValue(item.manager_name)}; ` +
     `Бюджет: ${mdValue(item.budget)}; ` +
     `Скидка ОП: ${mdValue(item.discount)}; ` +
@@ -3284,10 +3287,13 @@ function mdLink(label, url) {
 }
 
 function formatConductMeasurementDetail(item) {
+  const mapsLink = yandexMapsLink(item.address);
+
   return (
     remeasureCardPrefix(item) +
     `${mdField("Дата замера", item.measure_date)}\n` +
     `${mdMonoField("Адрес замера", item.address)}\n` +
+    (mapsLink ? `[📍 Перейти на яндекс карты](${mapsLink})\n` : "") +
     `${mdField("Ответственный менеджер", item.manager_name)}\n` +
     `${mdField("Бюджет", item.budget)}\n` +
     `${mdField("Скидка ОП", item.discount)}\n` +
