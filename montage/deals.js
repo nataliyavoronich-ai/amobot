@@ -257,7 +257,7 @@ async function dealLine(ctx, lead, mode) {
   const photoPart = photo ? ` ${photo};` : "";
 
   if (mode === "confirm") {
-    return `${date}, ${address};${mapsPart} ${product}, Кол-во этажей: ${floors}. ${mdSafe(contact.name)}, ${mdSafe(contact.phones.join(", "))}, ${contract}.`;
+    return `${date}, ${address};${mapsPart}${photoPart} ${product}, Кол-во этажей: ${floors}. ${mdSafe(contact.name)}, ${mdSafe(contact.phones.join(", "))}, ${contract}.`;
   }
 
   if (mode === "report") {

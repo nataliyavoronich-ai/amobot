@@ -752,6 +752,7 @@ async function main() {
     tasks.push({ id: 910, task_type_id: F.TASK_TYPE.CONFIRM_MONTAGE, is_completed: false, entity_id: 100, complete_till: NOW - 5 * 86400, updated_at: NOW });
 
     assert.match(await say(foreman, "Подтвердить монтаж"), /Подтвердите выезд:\n1\) 15\.12\.2026/);
+    assert.match(sent[0].text, /\[📍 Перейти на яндекс карты\]\([^)]*\); \[📷 Фотоотчет инженера\]\(https:\/\/passport\.test\/p\/1\);/);
     assert.match(await say(foreman, "1234"), /Уточнить у Заказчика/);
     assert.match(await say(foreman, "Выезд перенесен"), /Укажите комментарий/);
 
