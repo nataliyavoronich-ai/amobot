@@ -5209,11 +5209,9 @@ async function completeReportV2({ send, leadId, reportTaskId, engineerName, onFa
   return true;
 }
 
-async function sendMeasurementToSite(send, leadId) {
-  if (!MEASUREMENT_IMPORT_URL) {
-    return "";
-  }
-
+// Создаёт электронный паспорт объекта на сайте и записывает ссылку в примечание сделки.
+// Возвращает ссылку либо "" (не удалось — сценарий идёт дальше без ссылки).
+async function createMeasurementPassport(send, leadId) {
   let link = "";
 
   try {
@@ -5264,6 +5262,37 @@ async function sendMeasurementToSite(send, leadId) {
   measurementPassports[leadId] = { url: link, noteId };
 
   return link;
+}
+
+// Ссылка на электронный паспорт объекта по сделке. Паспорт создаётся один раз — при
+// «Замер подтвержден»; дальше (в т.ч. при «Замер состоялся») берётся уже созданный:
+// сначала из памяти бота, затем из примечания «Ссылка на электронный паспорт объекта: …».
+// Новый паспорт создаётся, только если прежнего нет (например, подтверждение замера
+// прошло до этой версии бота). Возвращает ссылку либо "" (отправка выключена или не удалась).
+async function sendMeasurementToSite(send, leadId) {
+  if (!MEASUREMENT_IMPORT_URL) {
+    return "";
+  }
+
+  const known = measurementPassports[leadId];
+
+  if (known && known.url) {
+    return known.url;
+  }
+
+  try {
+    const fromNotes = await findPassportInNotes(leadId);
+
+    if (fromNotes && fromNotes.url) {
+      measurementPassports[leadId] = fromNotes;
+
+      return fromNotes.url;
+    }
+  } catch (error) {
+    console.error("[Замер → сайт] не удалось проверить примечания сделки на наличие паспорта:", error.message);
+  }
+
+  return createMeasurementPassport(send, leadId);
 }
 
 async function processUserMessage({
@@ -7382,6 +7411,14 @@ if (
       await send(
         "✅ Замер подтвержден. Задача завершена."
       );
+
+      // Электронный паспорт объекта создаём здесь (ссылка — в примечании сделки);
+      // сбой не мешает подтверждению замера.
+      try {
+        await sendMeasurementToSite(send, stored.lead_id);
+      } catch (error) {
+        console.error("[Замер → сайт] ошибка при создании паспорта после подтверждения замера:", error.message);
+      }
 
       delete userSelectedMeasurement[userKey];
     } catch (error) {
