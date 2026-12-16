@@ -100,6 +100,22 @@ const ctx = {
   assert.deepStrictEqual(checkCalls[0].body, { passportUrl: "https://nzlmk.ru/p/1", employeeLogin: "eng@example.com" });
   assert.strictEqual(checkCalls[0].options.headers.Authorization, "Bearer TKN");
 
+  // Понятный текст ошибки при неразобранных сотрудниках
+  {
+    const failure = new Error("x");
+
+    failure.siteData = {
+      error: "assignees_not_resolved",
+      employees: [{ name: "Борисенков Федор", reason: "not_found" }, { name: "Артур", reason: "ambiguous" }]
+    };
+
+    const text = mi.describeSiteError(failure);
+
+    assert.ok(text.includes("• Борисенков Федор — не найден на сайте"));
+    assert.ok(text.includes("• Артур — на сайте несколько сотрудников с таким именем"));
+    assert.strictEqual(mi.describeSiteError(new Error("y")), "");
+  }
+
   check = await mi.checkMeasurementDone({ ...base, http: makeHttp(422, { error: "missing_measurement_media", message: "Не загружены фото/видео с замера." }) });
   assert.strictEqual(check.ok, false);
   assert.strictEqual(check.error, "missing_measurement_media");

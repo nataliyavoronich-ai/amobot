@@ -131,7 +131,12 @@ async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL, token =
   console.log("[Замер → сайт] ответ на отправку:", describeResponse(response));
 
   if (response.status < 200 || response.status >= 300) {
-    throw new Error(`сайт ответил HTTP ${response.status}: ${JSON.stringify(response.data).slice(0, 300)}`);
+    const failure = new Error(`сайт ответил HTTP ${response.status}: ${JSON.stringify(response.data).slice(0, 300)}`);
+
+    failure.siteData = response.data;
+    failure.siteStatus = response.status;
+
+    throw failure;
   }
 
   const link = extractLink(response.data);
@@ -143,6 +148,33 @@ async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL, token =
   console.log("[Замер → сайт] ссылка получена:", link);
 
   return { link, payload };
+}
+
+// Понятный инженеру текст по ответу сайта на отправку замера ("" — причина не распознана).
+// assignees_not_resolved: сайт не смог сопоставить сотрудников из сделки со своими.
+function describeSiteError(error) {
+  const data = error && error.siteData;
+
+  if (!data || typeof data !== "object" || data.error !== "assignees_not_resolved" || !Array.isArray(data.employees)) {
+    return "";
+  }
+
+  const lines = data.employees.map((item) => {
+    const name = String((item && item.name) || "?");
+    const reason = item && item.reason;
+
+    if (reason === "not_found") {
+      return `• ${name} — не найден на сайте`;
+    }
+
+    if (reason === "ambiguous") {
+      return `• ${name} — на сайте несколько сотрудников с таким именем (в amoCRM нужно указать имя и фамилию)`;
+    }
+
+    return `• ${name} — ${reason || "не удалось определить"}`;
+  });
+
+  return lines.length ? `Сайт не распознал сотрудников:\n${lines.join("\n")}` : "";
 }
 
 // Спрашивает сайт, загрузил ли инженер замерный лист 2.0 по паспорту.
@@ -186,4 +218,4 @@ async function checkMeasurementDone({ http, url, token = "", passportUrl, employ
   return { ok: false, message, error: data && data.error ? String(data.error) : "" };
 }
 
-module.exports = { checkMeasurementDone, importMeasurement, buildPayload, extractLink, pickEmail, uniqueNames, DEFAULT_URL };
+module.exports = { describeSiteError, checkMeasurementDone, importMeasurement, buildPayload, extractLink, pickEmail, uniqueNames, DEFAULT_URL };

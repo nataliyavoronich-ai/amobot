@@ -5239,7 +5239,13 @@ async function createMeasurementPassport(send, leadId) {
     link = result.link;
   } catch (error) {
     console.error("[Замер → сайт] ошибка отправки:", error.message);
-    await send("⚠️ Не удалось отправить данные замера на сайт. Подробности есть в логах. Сценарий продолжается без ссылки.");
+    const reasonText = measureImport.describeSiteError(error);
+
+    await send(
+      "⚠️ Не удалось создать электронный паспорт объекта на сайте.\n" +
+        (reasonText ? `${reasonText}\nОбратитесь к администратору.\n` : "Подробности есть в логах.\n") +
+        "Сценарий продолжается без ссылки."
+    );
     return "";
   }
 
