@@ -7414,17 +7414,20 @@ if (
         "Замер подтвержден"
       );
 
-      await send(
-        "✅ Замер подтвержден. Задача завершена."
-      );
-
       // Электронный паспорт объекта создаём здесь (ссылка — в примечании сделки);
       // сбой не мешает подтверждению замера.
+      let passportLink = "";
+
       try {
-        await sendMeasurementToSite(send, stored.lead_id);
+        passportLink = await sendMeasurementToSite(send, stored.lead_id);
       } catch (error) {
         console.error("[Замер → сайт] ошибка при создании паспорта после подтверждения замера:", error.message);
       }
+
+      await send(
+        "✅ Замер подтвержден. Задача завершена." +
+          (passportLink ? `\nСсылка на электронный паспорт объекта: ${passportLink}` : "")
+      );
 
       delete userSelectedMeasurement[userKey];
     } catch (error) {
