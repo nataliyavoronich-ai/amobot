@@ -7,6 +7,8 @@
 
 const DEFAULT_URL = "https://nzlmk.ru/local/measurement/workspace.php/api/integrations/amo/passports";
 const TIMEOUT_MS = 20000;
+// Создание паспорта на сайте может идти дольше: ждём до 45 секунд и один раз повторяем при сетевом сбое/таймауте.
+const IMPORT_TIMEOUT_MS = 45000;
 
 // Ответ сайта одной строкой для лога (не длиннее 800 символов).
 function describeResponse(response) {
@@ -122,11 +124,26 @@ async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL, token =
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await http.post(url, payload, {
-    headers,
-    timeout: TIMEOUT_MS,
-    validateStatus: () => true
-  });
+  let response;
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      response = await http.post(url, payload, {
+        headers,
+        timeout: IMPORT_TIMEOUT_MS,
+        validateStatus: () => true
+      });
+      break;
+    } catch (error) {
+      console.error(`[Замер → сайт] сайт не ответил (попытка ${attempt} из 2): ${error.message}`);
+
+      if (attempt >= 2) {
+        error.siteUnavailable = true;
+
+        throw error;
+      }
+    }
+  }
 
   console.log("[Замер → сайт] ответ на отправку:", describeResponse(response));
 
@@ -153,6 +170,10 @@ async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL, token =
 // Понятный инженеру текст по ответу сайта на отправку замера ("" — причина не распознана).
 // assignees_not_resolved: сайт не смог сопоставить сотрудников из сделки со своими.
 function describeSiteError(error) {
+  if (error && error.siteUnavailable) {
+    return "Сайт не ответил вовремя (возможно, он перегружен).";
+  }
+
   const data = error && error.siteData;
 
   if (!data || typeof data !== "object" || data.error !== "assignees_not_resolved" || !Array.isArray(data.employees)) {
