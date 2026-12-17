@@ -3995,7 +3995,7 @@ async function finishReportFlow(
 // ШАГ 7: ПРАВКА БЮДЖЕТА СДЕЛКИ
 // ------------------------------------------------------------
 
-async function startBudgetEditStep(send, userKey, leadId, contractNumber) {
+async function startBudgetEditStep(send, userKey, leadId, contractNumber, after = "report") {
   let budgetText = "—";
 
   try {
@@ -4013,7 +4013,8 @@ async function startBudgetEditStep(send, userKey, leadId, contractNumber) {
 
   userPendingBudgetEdit[userKey] = {
     lead_id: leadId,
-    contract_number: contractNumber
+    contract_number: contractNumber,
+    after
   };
 
   await send(
@@ -4026,7 +4027,7 @@ async function startBudgetEditStep(send, userKey, leadId, contractNumber) {
 // ШАГ 8: ПРАВКА E-MAIL КЛИЕНТА
 // ------------------------------------------------------------
 
-async function startEmailEditStep(send, userKey, leadId, contractNumber) {
+async function startEmailEditStep(send, userKey, leadId, contractNumber, after = "report") {
   let emailText = "пусто";
   let contactId = null;
 
@@ -4057,13 +4058,41 @@ async function startEmailEditStep(send, userKey, leadId, contractNumber) {
   userPendingEmailEdit[userKey] = {
     lead_id: leadId,
     contact_id: contactId,
-    contract_number: contractNumber
+    contract_number: contractNumber,
+    after
   };
 
   await send(
     `E-mail клиента${dealTagSuffix(contractNumber, leadId)}: ${emailText}\nВнесите изменения`,
     ["Без изменений"]
   );
+}
+
+// Что показать после шагов «бюджет» и «e-mail»: список задач на загрузку отчёта (обычный путь
+// и «Отчет загружен 2.0» с экрана загрузки) либо на проведение замера («Отчет загружен 2.0»
+// из сообщения после проведения замера).
+async function continueAfterReport(send, finish, userKey, engineerName, after) {
+  if (after === "conduct") {
+    if (!engineerName) {
+      await finish();
+
+      return;
+    }
+
+    userLastSearchMode[userKey] = "conduct";
+
+    await send("Принято. ⏳ Проверяю задачи на проведение замера...");
+
+    if (await searchAndPresentConductMeasurements(send, engineerName)) {
+      await finish();
+    }
+
+    return;
+  }
+
+  await send("Принято. ⏳ Ищу другие задачи на проведение замера...");
+
+  await returnToReportList(send, finish, userKey, engineerName);
 }
 
 // Возврат к списку задач "Загруз. отчет(и)" — финальный шаг п.9/п.10 сценария.
@@ -5983,10 +6012,14 @@ async function processUserMessage({
       delete userPendingReportHub[userKey];
       delete userReportUploadFlags[userKey];
 
-      // Дальше — к списку задач "Загруз. отчет(и)", как после обычного завершения отчёта.
-      await send("⏳ Ищу другие задачи на загрузку отчета...");
-
-      await returnToReportList(send, finish, userKey, currentEngineerName);
+      // Как после обычного завершения отчёта: правка бюджета → правка e-mail → список задач.
+      await startBudgetEditStep(
+        send,
+        userKey,
+        pendingReportHub.lead_id,
+        pendingReportHub.contract_number,
+        "report"
+      );
 
       return;
     }
@@ -6707,7 +6740,8 @@ return;
         send,
         userKey,
         pendingBudget.lead_id,
-        pendingBudget.contract_number
+        pendingBudget.contract_number,
+        pendingBudget.after
       );
 
       return;
@@ -6743,7 +6777,8 @@ return;
       send,
       userKey,
       pendingBudget.lead_id,
-      pendingBudget.contract_number
+      pendingBudget.contract_number,
+      pendingBudget.after
     );
 
     return;
@@ -6759,9 +6794,7 @@ return;
     if (trimmedText === "Без изменений") {
       delete userPendingEmailEdit[userKey];
 
-      await send("Принято. ⏳ Ищу другие задачи на проведение замера...");
-
-      await returnToReportList(send, finish, userKey, currentEngineerName);
+      await continueAfterReport(send, finish, userKey, currentEngineerName, pendingEmail.after);
 
       return;
     }
@@ -6805,9 +6838,7 @@ return;
 
     delete userPendingEmailEdit[userKey];
 
-    await send("Принято. ⏳ Ищу другие задачи на проведение замера...");
-
-    await returnToReportList(send, finish, userKey, currentEngineerName);
+    await continueAfterReport(send, finish, userKey, currentEngineerName, pendingEmail.after);
 
     return;
   }
@@ -8109,23 +8140,14 @@ return;
 
     delete userPendingReportStart[userKey];
 
-    if (!currentEngineerName) {
-      await finish();
-
-      return;
-    }
-
-    // Дальше — к списку задач на проведение замера (как после "Вернуться к проведению замеров").
-    userLastSearchMode[userKey] = "conduct";
-
-    await send("⏳ Проверяю задачи на проведение замера...");
-
-    const shouldFinishAfterReport =
-      await searchAndPresentConductMeasurements(send, currentEngineerName);
-
-    if (shouldFinishAfterReport) {
-      await finish();
-    }
+    // Правка бюджета → правка e-mail → список задач на проведение замера.
+    await startBudgetEditStep(
+      send,
+      userKey,
+      stored.lead_id,
+      stored.contract_number,
+      "conduct"
+    );
 
     return;
   }
