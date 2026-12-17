@@ -7,6 +7,7 @@ const projectCheck = require("./projectCheck");
 const sendProject = require("./sendProject");
 const approveProject = require("./approveProject");
 const measureImport = require("./measureImport");
+const { createPassportService } = require("./passportService");
 // Бот производства больше не require'ится здесь — он отдельный процесс,
 // см. productionBotServer.js.
 
@@ -5036,7 +5037,6 @@ const MEASUREMENT_IMPORT_URL =
 
 // Возвращает ссылку на замер либо "" (отправка выключена или не удалась — сценарий идёт дальше).
 // Паспорт замера по сделке: ссылка с сайта и id примечания (в памяти процесса).
-const measurementPassports = {};
 
 // Паспорт замера из примечаний сделки ("Ссылка на замер: <url>"): запасной вариант, если
 // бот перезапускался и ссылка из памяти пропала. Берём самое новое подходящее примечание.
@@ -5112,14 +5112,14 @@ async function getEngineerLogin(engineerName) {
 // сделки остаются ссылки на Яндекс.Диск.
 async function completeReportV2({ send, leadId, reportTaskId, engineerName, onFail, viaBot = {} }) {
   if (MEASUREMENT_FINISH_URL) {
-    let passport = measurementPassports[leadId];
+    let passport = passportService.store[leadId];
 
     if (!passport || !passport.url) {
       try {
         passport = await findPassportInNotes(leadId);
 
         if (passport) {
-          measurementPassports[leadId] = passport;
+          passportService.store[leadId] = passport;
         }
       } catch (error) {
         console.error("[Замер → сайт] не удалось найти ссылку в примечаниях:", error.message);
@@ -5238,13 +5238,13 @@ async function completeReportV2({ send, leadId, reportTaskId, engineerName, onFa
   return true;
 }
 
-// Создаёт электронный паспорт объекта на сайте и записывает ссылку в примечание сделки.
-// Возвращает ссылку либо "" (не удалось — сценарий идёт дальше без ссылки).
-async function createMeasurementPassport(send, leadId) {
-  let link = "";
-
-  try {
-    const result = await measureImport.importMeasurement({
+// Электронный паспорт объекта (логика — в passportService.js, проверяется тестом):
+// создаётся при «Замер подтвержден»; при «Замер состоялся» берётся уже созданный.
+const passportService = createPassportService({
+  isEnabled: () => Boolean(MEASUREMENT_IMPORT_URL),
+  findPassportInNotes,
+  importMeasurement: (leadId) =>
+    measureImport.importMeasurement({
       ctx: {
         FIELD: {
           CONTRACT_NUMBER: CONTRACT_NUMBER_FIELD_ID,
@@ -5263,72 +5263,13 @@ async function createMeasurementPassport(send, leadId) {
       http: axios,
       url: MEASUREMENT_IMPORT_URL,
       token: process.env.MEASUREMENT_IMPORT_TOKEN || ""
-    });
+    }),
+  addNote: addLeadNote,
+  describeSiteError: measureImport.describeSiteError,
+  logError: (...args) => console.error(...args)
+});
 
-    link = result.link;
-  } catch (error) {
-    console.error("[Замер → сайт] ошибка отправки:", error.message);
-    const reasonText = measureImport.describeSiteError(error);
-
-    await send(
-      "⚠️ Не удалось создать электронный паспорт объекта на сайте.\n" +
-        (reasonText ? `${reasonText}\nОбратитесь к администратору.\n` : "Подробности есть в логах.\n") +
-        "Сценарий продолжается без ссылки."
-    );
-    return "";
-  }
-
-  // Примечание со ссылкой добавляем БЕЗ закрепления: закрепится оно только после
-  // кнопки "Отчет загружен 2.0" (и успешной проверки на сайте).
-  let noteId = null;
-
-  try {
-    const noteResponse = await addLeadNote(leadId, `Ссылка на электронный паспорт объекта: ${link}`, { pin: false });
-    const createdNotes =
-      noteResponse && noteResponse._embedded && Array.isArray(noteResponse._embedded.notes)
-        ? noteResponse._embedded.notes
-        : [];
-
-    noteId = createdNotes[0] && createdNotes[0].id ? createdNotes[0].id : null;
-  } catch (error) {
-    console.error("[Замер → сайт] не удалось добавить примечание со ссылкой:", error.message);
-  }
-
-  measurementPassports[leadId] = { url: link, noteId };
-
-  return link;
-}
-
-// Ссылка на электронный паспорт объекта по сделке. Паспорт создаётся один раз — при
-// «Замер подтвержден»; дальше (в т.ч. при «Замер состоялся») берётся уже созданный:
-// сначала из памяти бота, затем из примечания «Ссылка на электронный паспорт объекта: …».
-// Новый паспорт создаётся, только если прежнего нет (например, подтверждение замера
-// прошло до этой версии бота). Возвращает ссылку либо "" (отправка выключена или не удалась).
-async function sendMeasurementToSite(send, leadId) {
-  if (!MEASUREMENT_IMPORT_URL) {
-    return "";
-  }
-
-  const known = measurementPassports[leadId];
-
-  if (known && known.url) {
-    return known.url;
-  }
-
-  try {
-    const fromNotes = await findPassportInNotes(leadId);
-
-    if (fromNotes && fromNotes.url) {
-      measurementPassports[leadId] = fromNotes;
-
-      return fromNotes.url;
-    }
-  } catch (error) {
-    console.error("[Замер → сайт] не удалось проверить примечания сделки на наличие паспорта:", error.message);
-  }
-
-  return createMeasurementPassport(send, leadId);
-}
+const sendMeasurementToSite = passportService.ensure;
 
 async function processUserMessage({
   text,

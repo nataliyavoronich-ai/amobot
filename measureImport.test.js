@@ -100,6 +100,38 @@ const ctx = {
   assert.deepStrictEqual(checkCalls[0].body, { passportUrl: "https://nzlmk.ru/p/1", employeeLogin: "eng@example.com" });
   assert.strictEqual(checkCalls[0].options.headers.Authorization, "Bearer TKN");
 
+  // Таймаут сайта: одна повторная попытка, затем понятная ошибка
+  {
+    let tries = 0;
+    const flaky = {
+      post: async () => {
+        tries += 1;
+
+        if (tries === 1) {
+          throw new Error("timeout of 45000ms exceeded");
+        }
+
+        return { status: 200, data: { passportUrl: "https://nzlmk.ru/p/ok" } };
+      }
+    };
+    const recovered = await mi.importMeasurement({ ctx, leadId: 1, http: flaky });
+
+    assert.strictEqual(tries, 2);
+    assert.strictEqual(recovered.link, "https://nzlmk.ru/p/ok");
+
+    let dead = 0;
+    let failure = null;
+
+    try {
+      await mi.importMeasurement({ ctx, leadId: 1, http: { post: async () => { dead += 1; throw new Error("timeout"); } } });
+    } catch (error) {
+      failure = error;
+    }
+
+    assert.strictEqual(dead, 2);
+    assert.ok(failure && /не ответил вовремя/.test(mi.describeSiteError(failure)));
+  }
+
   // Понятный текст ошибки при неразобранных сотрудниках
   {
     const failure = new Error("x");
