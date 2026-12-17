@@ -7,8 +7,8 @@
 
 const DEFAULT_URL = "https://nzlmk.ru/local/measurement/workspace.php/api/integrations/amo/passports";
 const TIMEOUT_MS = 20000;
-// Создание паспорта на сайте может идти дольше: ждём до 45 секунд и один раз повторяем при сетевом сбое/таймауте.
-const IMPORT_TIMEOUT_MS = 45000;
+// Создание паспорта на сайте может идти дольше: ждём до 30 секунд и один раз повторяем при сетевом сбое/таймауте.
+const IMPORT_TIMEOUT_MS = 30000;
 
 // Ответ сайта одной строкой для лога (не длиннее 800 символов).
 function describeResponse(response) {
