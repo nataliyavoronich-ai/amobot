@@ -7,6 +7,7 @@ const projectCheck = require("./projectCheck");
 const sendProject = require("./sendProject");
 const approveProject = require("./approveProject");
 const measureImport = require("./measureImport");
+const { uploadDirect } = require("./ydDirectUpload");
 const { createPassportService } = require("./passportService");
 // Бот производства больше не require'ится здесь — он отдельный процесс,
 // см. productionBotServer.js.
@@ -1881,11 +1882,15 @@ async function ydWaitForUploadOperation(
     }
 
     if (status === "failed") {
+      console.error("Яндекс.Диск: операция загрузки завершилась со статусом failed:", JSON.stringify(response.data).slice(0, 300));
+
       return false;
     }
 
     await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
+
+  console.error(`Яндекс.Диск: операция загрузки не завершилась за ${maxAttempts} проверок (${operationHref})`);
 
   return false;
 }
@@ -1896,9 +1901,27 @@ async function ydWaitForUploadOperation(
 async function ydUploadFromUrlAndWait(path, fileUrl) {
   const result = await ydUploadFromUrl(path, fileUrl);
 
-  const completed = await ydWaitForUploadOperation(result && result.href);
+  // Ждём, пока Яндекс.Диск сам скопирует файл по ссылке (до минуты).
+  const completed = await ydWaitForUploadOperation(result && result.href, { maxAttempts: 30, delayMs: 2000 });
 
-  if (!completed) {
+  if (completed) {
+    return result;
+  }
+
+  // Не получилось — запасной вариант: бот сам скачивает файл и отправляет его на Диск.
+  console.log(`Яндекс.Диск: пробую запасную загрузку файла в "${path}" (бот скачивает и отправляет сам)`);
+
+  try {
+    await uploadDirect({
+      http: axios,
+      headers: yandexDiskHeaders(),
+      path,
+      fileUrl,
+      withRetry: ydRequestWithRetry
+    });
+  } catch (error) {
+    console.error(`Яндекс.Диск: запасная загрузка в "${path}" не удалась:`, error.message);
+
     throw new Error(
       `Яндекс.Диск: загрузка файла в "${path}" не завершилась успехом ` +
       `за отведённое время.`
