@@ -214,10 +214,21 @@ async function checkMeasurementDone({ http, url, token = "", passportUrl, employ
 
   let response;
 
-  try {
-    response = await http.post(url, payload, { headers, timeout: TIMEOUT_MS, validateStatus: () => true });
-  } catch (error) {
-    return { ok: false, message: `Сайт не отвечает: ${error.message}` };
+  // Сайт иногда отвечает медленно: ждём до 30 секунд и один раз повторяем при таймауте/обрыве.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      response = await http.post(url, payload, { headers, timeout: IMPORT_TIMEOUT_MS, validateStatus: () => true });
+      break;
+    } catch (error) {
+      console.error(`[Замер → сайт] проверка: сайт не ответил (попытка ${attempt} из 2): ${error.message}`);
+
+      if (attempt >= 2) {
+        return {
+          ok: false,
+          message: `Сайт не ответил вовремя (${error.message}). Подождите минуту и нажмите «Отчет загружен 2.0» ещё раз.`
+        };
+      }
+    }
   }
 
   console.log("[Замер → сайт] ответ на проверку:", describeResponse(response));

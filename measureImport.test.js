@@ -168,6 +168,27 @@ const ctx = {
   check = await mi.checkMeasurementDone({ ...base, http: { post: async () => { throw new Error("timeout"); } } });
   assert.strictEqual(check.ok, false);
   assert.ok(check.message.includes("timeout"));
+  assert.ok(check.message.includes("ещё раз"));
+
+  // таймаут на первой попытке — вторая успешна
+  {
+    let tries = 0;
+    const flaky = {
+      post: async () => {
+        tries += 1;
+
+        if (tries === 1) {
+          throw new Error("timeout of 30000ms exceeded");
+        }
+
+        return { status: 200, data: { status: "distribution", message: "ok" } };
+      }
+    };
+
+    check = await mi.checkMeasurementDone({ ...base, http: flaky });
+    assert.strictEqual(tries, 2);
+    assert.strictEqual(check.ok, true);
+  }
 
   console.log("OK: все проверки отправки замера на сайт пройдены");
 })().catch((error) => {
