@@ -449,18 +449,23 @@ async function ydWaitForUploadOperation(operationHref, { maxAttempts = 90, delay
     }
 
     if (status === "failed") {
+      console.error("[Яндекс.Диск] операция загрузки завершилась со статусом failed:", JSON.stringify(response.data).slice(0, 300));
+
       return false;
     }
 
     await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
 
+  console.error(`[Яндекс.Диск] операция загрузки не завершилась за ${maxAttempts} проверок (${operationHref})`);
+
   return false;
 }
 
 async function ydUploadFromUrlAndWait(path, fileUrl) {
   const result = await ydUploadFromUrl(path, fileUrl);
-  const completed = await ydWaitForUploadOperation(result && result.href);
+  // Ждём, пока Яндекс.Диск сам скопирует файл по ссылке (до минуты), затем — запасной вариант.
+  const completed = await ydWaitForUploadOperation(result && result.href, { maxAttempts: 30, delayMs: 2000 });
 
   if (!completed) {
     // Яндекс.Диск не смог сам скачать файл по ссылке (или завис) — скачиваем
