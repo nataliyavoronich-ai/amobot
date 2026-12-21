@@ -110,6 +110,34 @@ function extractLink(data) {
   return "";
 }
 
+const RETRY_PAUSE_MS = Number(process.env.MEASUREMENT_RETRY_PAUSE_MS || 2500);
+
+// Одна попытка запроса: уникальный X-Request-ID (по нему разработчик сайта находит запрос
+// в своих журналах) и запись в журнал бота: когда ушёл, сколько ждали, чем закончилось.
+async function postOnce(http, url, payload, headers, label, attempt) {
+  const requestId = `amo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const started = Date.now();
+
+  try {
+    const response = await http.post(url, payload, {
+      headers: { ...headers, "X-Request-ID": requestId },
+      timeout: IMPORT_TIMEOUT_MS,
+      validateStatus: () => true
+    });
+
+    console.log(`[Замер → сайт] ${label}: X-Request-ID=${requestId}, попытка ${attempt}, ответ HTTP ${response.status} за ${Date.now() - started} мс`);
+
+    return response;
+  } catch (error) {
+    console.error(`[Замер → сайт] ${label}: X-Request-ID=${requestId}, попытка ${attempt}, без ответа через ${Date.now() - started} мс: ${error.message}`);
+    error.requestId = requestId;
+
+    throw error;
+  }
+}
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // Отправляет замер и возвращает ссылку. http — axios-подобный объект (post).
 // token — ключ доступа к API сайта (из настроек сервера, в код не записывается): уходит
 // в заголовке Authorization: Bearer <token>.
@@ -128,11 +156,7 @@ async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL, token =
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      response = await http.post(url, payload, {
-        headers,
-        timeout: IMPORT_TIMEOUT_MS,
-        validateStatus: () => true
-      });
+      response = await postOnce(http, url, payload, headers, "создание паспорта", attempt);
       break;
     } catch (error) {
       console.error(`[Замер → сайт] сайт не ответил (попытка ${attempt} из 2): ${error.message}`);
@@ -142,6 +166,8 @@ async function importMeasurement({ ctx, leadId, http, url = DEFAULT_URL, token =
 
         throw error;
       }
+
+      await pause(RETRY_PAUSE_MS);
     }
   }
 
@@ -217,7 +243,7 @@ async function checkMeasurementDone({ http, url, token = "", passportUrl, employ
   // Сайт иногда отвечает медленно: ждём до 30 секунд и один раз повторяем при таймауте/обрыве.
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      response = await http.post(url, payload, { headers, timeout: IMPORT_TIMEOUT_MS, validateStatus: () => true });
+      response = await postOnce(http, url, payload, headers, "проверка завершения", attempt);
       break;
     } catch (error) {
       console.error(`[Замер → сайт] проверка: сайт не ответил (попытка ${attempt} из 2): ${error.message}`);
@@ -228,6 +254,8 @@ async function checkMeasurementDone({ http, url, token = "", passportUrl, employ
           message: `Сайт не ответил вовремя (${error.message}). Подождите минуту и нажмите «Отчет загружен 2.0» ещё раз.`
         };
       }
+
+      await pause(RETRY_PAUSE_MS);
     }
   }
 
