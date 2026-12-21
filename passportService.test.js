@@ -142,6 +142,38 @@ async function main() {
     assert.strictEqual(await broken.ensure(env.send, 100), "https://site.test/passports/100"); // из памяти
   });
 
+  await check("несколько нажатий подряд: сайту уходит один запрос, остальные ждут его результат", async () => {
+    const env = makeEnv();
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    const original = env.service;
+    let imports = 0;
+    const slow = createPassportService({
+      isEnabled: () => true,
+      findPassportInNotes: async () => null,
+      importMeasurement: async (id) => {
+        imports += 1;
+        await gate;
+
+        return { link: `https://site.test/passports/${id}` };
+      },
+      addNote: async () => ({ _embedded: { notes: [{ id: 1 }] } }),
+      describeSiteError: () => "",
+      logError: () => {}
+    });
+
+    assert.ok(original);
+
+    const calls = [slow.ensure(env.send, 100), slow.ensure(env.send, 100), slow.ensure(env.send, 100)];
+
+    release();
+
+    const links = await Promise.all(calls);
+
+    assert.strictEqual(imports, 1, "на сайт ушёл один запрос");
+    assert.deepStrictEqual(links, Array(3).fill("https://site.test/passports/100"));
+  });
+
   await check("разные сделки не путаются", async () => {
     const env = makeEnv();
 

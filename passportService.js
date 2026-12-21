@@ -10,6 +10,7 @@
 
 function createPassportService({ isEnabled, findPassportInNotes, importMeasurement, addNote, describeSiteError, logError }) {
   const store = {};
+  const inFlight = new Map(); // сделка → идущее сейчас создание паспорта
 
   async function create(send, leadId) {
     let link = "";
@@ -52,11 +53,25 @@ function createPassportService({ isEnabled, findPassportInNotes, importMeasureme
     return link;
   }
 
-  async function ensure(send, leadId) {
+  // Если по сделке паспорт уже создаётся (например, инженер несколько раз нажал кнопку),
+  // повторные вызовы ждут тот же запрос, а не шлют сайту новые.
+  function ensure(send, leadId) {
     if (!isEnabled()) {
-      return "";
+      return Promise.resolve("");
     }
 
+    if (inFlight.has(leadId)) {
+      return inFlight.get(leadId);
+    }
+
+    const task = ensureOnce(send, leadId).finally(() => inFlight.delete(leadId));
+
+    inFlight.set(leadId, task);
+
+    return task;
+  }
+
+  async function ensureOnce(send, leadId) {
     const known = store[leadId];
 
     if (known && known.url) {
