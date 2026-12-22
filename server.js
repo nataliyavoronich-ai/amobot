@@ -486,6 +486,11 @@ const userResultNoteDone = {};
 const userPendingConfirmComment = {};
 const userConfirmCommentDone = {};
 
+// Если в поле "Комментарий инженера" уже есть текст: ждём выбор «Дополнить» / «Записать новый»,
+// затем запоминаем выбранный способ записи для следующего комментария.
+const userCommentChoice = {};
+const userCommentMode = {};
+
 // После нажатия "Нужны КП и/или черновой проект" бот ждёт, пока в сделке появится новая задача "Указать рез-т(и)" (id 2774021).
 const userPendingKpTask = {};
 
@@ -572,6 +577,8 @@ function resetUserState(userKey) {
   delete userResultNoteDone[userKey];
   delete userPendingConfirmComment[userKey];
   delete userConfirmCommentDone[userKey];
+  delete userCommentChoice[userKey];
+  delete userCommentMode[userKey];
   delete userPendingKpTask[userKey];
   delete userPendingPhotoUpload[userKey];
   delete userPhotoUploadQueue[userKey];
@@ -3311,19 +3318,29 @@ function mdMonoField(label, value) {
   return `*${label}:* \`${sanitizeForMarkdown(value || "—")}\``;
 }
 
-// Дописывает комментарий в поле "Комментарий инженера" с новой строки (старый текст сохраняется).
-async function appendEngineerComment(leadId, comment) {
-  const lead = await getLead(leadId);
-  const current = String(getFieldValueJoined(lead, ENGINEER_COMMENT_FIELD_ID, "\n") || "").trim();
-  const next = current ? `${current}\n${comment}` : comment;
+// Записывает комментарий в поле "Комментарий инженера": mode "replace" — вместо старого текста,
+// иначе (по умолчанию) — дописывает с новой строки.
+async function appendEngineerComment(leadId, comment, mode) {
+  let next = comment;
+
+  if (mode !== "replace") {
+    const lead = await getLead(leadId);
+    const current = String(getFieldValueJoined(lead, ENGINEER_COMMENT_FIELD_ID, "\n") || "").trim();
+
+    next = current ? `${current}\n${comment}` : comment;
+  }
 
   await updateLeadCustomFields(leadId, { [ENGINEER_COMMENT_FIELD_ID]: next });
 }
 
-// Запрос комментария в задаче "Провести замер": если в поле "Комментарий инженера" уже есть
-// значение, показываем его моноширинным шрифтом.
-async function askConductComment(send, leadId) {
+// Запрос комментария. Поле пустое — просто просим комментарий. В поле уже есть текст —
+// показываем его моноширинным шрифтом и предлагаем «Дополнить» / «Записать новый».
+// allowSkip — добавить кнопку «Пропустить» (подтверждение замера).
+async function askEngineerComment(send, userKey, leadId, { allowSkip = false } = {}) {
   let current = "";
+
+  delete userCommentChoice[userKey];
+  delete userCommentMode[userKey];
 
   try {
     const lead = await getLead(leadId);
@@ -3334,12 +3351,28 @@ async function askConductComment(send, leadId) {
   }
 
   if (!current) {
-    await send("Укажите комментарий");
+    if (allowSkip) {
+      await send("Укажите комментарий или нажмите «Пропустить»", ["Пропустить"]);
+    } else {
+      await send("Укажите комментарий");
+    }
 
     return;
   }
 
-  await send(`Укажите комментарий\n\n${mdMonoField("Комментарий инженера", current)}`, undefined, { markdown: true });
+  const buttons = ["Дополнить", "Записать новый"];
+
+  if (allowSkip) {
+    buttons.push("Пропустить");
+  }
+
+  userCommentChoice[userKey] = { allowSkip, buttons };
+
+  await send(
+    `${mdMonoField("Комментарий инженера", current)}\n\nДополнить этот комментарий или записать новый?`,
+    buttons,
+    { markdown: true }
+  );
 }
 
 function mdLink(label, url) {
@@ -5618,6 +5651,33 @@ async function processUserMessage({
   // "Думает/отказ (передать менеджеру)")
   // ------------------------------------------------------
 
+  // ------------------------------------------------------
+  // ВЫБОР «Дополнить» / «Записать новый» (в поле комментария инженера уже есть текст)
+  // ------------------------------------------------------
+
+  const commentChoice = userCommentChoice[userKey];
+
+  if (commentChoice) {
+    if (trimmedText === "Дополнить" || trimmedText === "Записать новый") {
+      userCommentMode[userKey] = { mode: trimmedText === "Дополнить" ? "append" : "replace" };
+      delete userCommentChoice[userKey];
+
+      if (commentChoice.allowSkip) {
+        await send("Укажите комментарий или нажмите «Пропустить»", ["Пропустить"]);
+      } else {
+        await send("Укажите комментарий");
+      }
+
+      return;
+    }
+
+    if (!(commentChoice.allowSkip && trimmedText === "Пропустить")) {
+      await send("Нажмите «Дополнить» или «Записать новый».", commentChoice.buttons);
+
+      return;
+    }
+  }
+
   const pendingResultNote = userPendingResultNote[userKey];
 
   if (pendingResultNote) {
@@ -5628,7 +5688,7 @@ async function processUserMessage({
     }
 
     try {
-      await appendEngineerComment(pendingResultNote.lead_id, trimmedText);
+      await appendEngineerComment(pendingResultNote.lead_id, trimmedText, (userCommentMode[userKey] || {}).mode);
       await addLeadNote(pendingResultNote.lead_id, trimmedText, { pin: false });
     } catch (noteError) {
       console.error(
@@ -5677,7 +5737,7 @@ async function processUserMessage({
 
     if (trimmedText !== "Пропустить") {
       try {
-        await appendEngineerComment(pendingConfirmComment.lead_id, trimmedText);
+        await appendEngineerComment(pendingConfirmComment.lead_id, trimmedText, (userCommentMode[userKey] || {}).mode);
       } catch (fieldError) {
         console.error(
           "Не удалось записать комментарий в поле «Комментарий инженера»:",
@@ -5705,6 +5765,7 @@ async function processUserMessage({
     const buttonText = pendingConfirmComment.buttonText;
 
     delete userPendingConfirmComment[userKey];
+    delete userCommentChoice[userKey];
     userConfirmCommentDone[userKey] = true;
     // Вопрос с кнопкой «Пропустить» больше не ждёт ответа: иначе защита «отвечать только кнопкой»
     // остановит повторную обработку кнопки подтверждения.
@@ -5740,7 +5801,7 @@ async function processUserMessage({
     }
 
     try {
-      await appendEngineerComment(pendingThinkingComment.lead_id, comment);
+      await appendEngineerComment(pendingThinkingComment.lead_id, comment, (userCommentMode[userKey] || {}).mode);
     } catch (fieldError) {
       console.error("Не удалось записать комментарий в поле «Комментарий инженера»:", fieldError.message);
 
@@ -7526,7 +7587,7 @@ if (
         buttonText: trimmedText
       };
 
-      await send("Укажите комментарий или нажмите «Пропустить»", ["Пропустить"]);
+      await askEngineerComment(send, userKey, stored.lead_id, { allowSkip: true });
 
       return;
     }
@@ -7801,7 +7862,7 @@ if (
         buttonText: trimmedText
       };
 
-      await askConductComment(send, stored.lead_id);
+      await askEngineerComment(send, userKey, stored.lead_id);
 
       return;
     }
@@ -7962,7 +8023,7 @@ return;
 
     delete userPendingResultTask[userKey];
 
-    await askConductComment(send, stored.lead_id);
+    await askEngineerComment(send, userKey, stored.lead_id);
 
     return;
   }
@@ -7991,7 +8052,7 @@ return;
         buttonText: trimmedText
       };
 
-      await askConductComment(send, stored.lead_id);
+      await askEngineerComment(send, userKey, stored.lead_id);
 
       return;
     }
