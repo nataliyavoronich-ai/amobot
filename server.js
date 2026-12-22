@@ -480,6 +480,12 @@ const userPendingResultNote = {};
 // Комментарий уже получен — при повторной обработке кнопки второй раз не спрашиваем.
 const userResultNoteDone = {};
 
+// После нажатия "Замер подтвержден" бот просит комментарий (можно пропустить),
+// записывает его в поле "Комментарий инженера" и только затем завершает задачу
+// (повторно обрабатывая кнопку).
+const userPendingConfirmComment = {};
+const userConfirmCommentDone = {};
+
 // После нажатия "Нужны КП и/или черновой проект" бот ждёт, пока в сделке появится новая задача "Указать рез-т(и)" (id 2774021).
 const userPendingKpTask = {};
 
@@ -564,6 +570,8 @@ function resetUserState(userKey) {
   delete userPendingThinkingComment[userKey];
   delete userPendingResultNote[userKey];
   delete userResultNoteDone[userKey];
+  delete userPendingConfirmComment[userKey];
+  delete userConfirmCommentDone[userKey];
   delete userPendingKpTask[userKey];
   delete userPendingPhotoUpload[userKey];
   delete userPhotoUploadQueue[userKey];
@@ -3256,7 +3264,8 @@ async function findConductMeasurementTasks(engineerName) {
       product: getFieldValueJoined(lead, PRODUCT_FIELD_ID),
       contract_number: getFieldValueJoined(lead, CONTRACT_NUMBER_FIELD_ID),
       contact_name: contactName,
-      contact_phones: contactPhones.join(", ")
+      contact_phones: contactPhones.join(", "),
+      engineer_comment: getFieldValueJoined(lead, ENGINEER_COMMENT_FIELD_ID, "\n")
     });
   }
 
@@ -3281,6 +3290,7 @@ function formatConductMeasurementLine(item, index) {
     `Имя клиента: ${mdValue(item.contact_name)}; ` +
     `№ телефона (-ов) клиента: ${mdValue(item.contact_phones)}; ` +
     `№ договора: ${mdValue(item.contract_number)}; ` +
+    (item.engineer_comment ? `Комментарий инженера: ${mdValue(item.engineer_comment)}; ` : "") +
     `Ссылка на сделку: ${item.lead_link}\n\n`
   );
 }
@@ -3299,6 +3309,37 @@ function mdField(label, value) {
 
 function mdMonoField(label, value) {
   return `*${label}:* \`${sanitizeForMarkdown(value || "—")}\``;
+}
+
+// Дописывает комментарий в поле "Комментарий инженера" с новой строки (старый текст сохраняется).
+async function appendEngineerComment(leadId, comment) {
+  const lead = await getLead(leadId);
+  const current = String(getFieldValueJoined(lead, ENGINEER_COMMENT_FIELD_ID, "\n") || "").trim();
+  const next = current ? `${current}\n${comment}` : comment;
+
+  await updateLeadCustomFields(leadId, { [ENGINEER_COMMENT_FIELD_ID]: next });
+}
+
+// Запрос комментария в задаче "Провести замер": если в поле "Комментарий инженера" уже есть
+// значение, показываем его моноширинным шрифтом.
+async function askConductComment(send, leadId) {
+  let current = "";
+
+  try {
+    const lead = await getLead(leadId);
+
+    current = String(getFieldValueJoined(lead, ENGINEER_COMMENT_FIELD_ID, "\n") || "").trim();
+  } catch (error) {
+    console.error("Не удалось прочитать поле «Комментарий инженера»:", error.message);
+  }
+
+  if (!current) {
+    await send("Укажите комментарий");
+
+    return;
+  }
+
+  await send(`Укажите комментарий\n\n${mdMonoField("Комментарий инженера", current)}`, undefined, { markdown: true });
 }
 
 function mdLink(label, url) {
@@ -3325,6 +3366,7 @@ function formatConductMeasurementDetail(item) {
     `${mdField("Имя клиента", item.contact_name)}\n` +
     `${mdField("№ телефона (-ов) клиента", item.contact_phones)}\n` +
     `${mdField("№ договора", item.contract_number)}\n` +
+    (item.engineer_comment ? `${mdField("Комментарий инженера", item.engineer_comment)}\n` : "") +
     `${mdLink("Ссылка на сделку", item.lead_link)}`
   );
 }
@@ -5357,6 +5399,7 @@ async function processUserMessage({
   const allowsFreeTextBesideButtons =
     !!userPendingBudgetEdit[userKey] ||
     !!userPendingEmailEdit[userKey] ||
+    !!userPendingConfirmComment[userKey] ||
     invoiceFlow.isActive(userKey);
 
   if (
@@ -5614,6 +5657,67 @@ async function processUserMessage({
     });
 
     delete userResultNoteDone[userKey];
+
+    return;
+  }
+
+  // ------------------------------------------------------
+  // ОЖИДАЕМ КОММЕНТАРИЙ (после "Замер подтвержден"; можно пропустить)
+  // ------------------------------------------------------
+
+  const pendingConfirmComment = userPendingConfirmComment[userKey];
+
+  if (pendingConfirmComment) {
+    if (!trimmedText) {
+      await send("Укажите комментарий или нажмите «Пропустить»", ["Пропустить"]);
+
+      return;
+    }
+
+    if (trimmedText !== "Пропустить") {
+      try {
+        await appendEngineerComment(pendingConfirmComment.lead_id, trimmedText);
+      } catch (fieldError) {
+        console.error(
+          "Не удалось записать комментарий в поле «Комментарий инженера»:",
+          fieldError.message
+        );
+
+        await send(
+          "❌ Не удалось сохранить комментарий в сделке. Отправьте комментарий ещё раз или нажмите «Пропустить».",
+          ["Пропустить"]
+        );
+
+        return;
+      }
+
+      try {
+        await addLeadNote(pendingConfirmComment.lead_id, trimmedText, { pin: false });
+      } catch (noteError) {
+        console.error(
+          "Не удалось добавить комментарий к сделке (подтверждение замера):",
+          noteError.message
+        );
+      }
+    }
+
+    const buttonText = pendingConfirmComment.buttonText;
+
+    delete userPendingConfirmComment[userKey];
+    userConfirmCommentDone[userKey] = true;
+
+    // Продолжаем сценарий так, будто кнопка подтверждения нажата сейчас.
+    await processUserMessage({
+      text: buttonText,
+      userKey,
+      userName,
+      send,
+      sendImage,
+      finish,
+      imageUrls
+    });
+
+    delete userConfirmCommentDone[userKey];
 
     return;
   }
@@ -7402,6 +7506,17 @@ if (
       return;
     }
 
+    if (!userConfirmCommentDone[userKey]) {
+      userPendingConfirmComment[userKey] = {
+        lead_id: stored.lead_id,
+        buttonText: trimmedText
+      };
+
+      await send("Укажите комментарий или нажмите «Пропустить»", ["Пропустить"]);
+
+      return;
+    }
+
     try {
       await senseiCompleteTask(
         stored.lead_id,
@@ -7672,7 +7787,7 @@ if (
         buttonText: trimmedText
       };
 
-      await send("Укажите комментарий");
+      await askConductComment(send, stored.lead_id);
 
       return;
     }
@@ -7862,7 +7977,7 @@ return;
         buttonText: trimmedText
       };
 
-      await send("Укажите комментарий");
+      await askConductComment(send, stored.lead_id);
 
       return;
     }
