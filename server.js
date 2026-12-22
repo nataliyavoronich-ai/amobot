@@ -5628,6 +5628,7 @@ async function processUserMessage({
     }
 
     try {
+      await appendEngineerComment(pendingResultNote.lead_id, trimmedText);
       await addLeadNote(pendingResultNote.lead_id, trimmedText, { pin: false });
     } catch (noteError) {
       console.error(
@@ -5731,6 +5732,16 @@ async function processUserMessage({
       await send(
         "Комментарий не может быть пустым. Укажите комментарий"
       );
+
+      return;
+    }
+
+    try {
+      await appendEngineerComment(pendingThinkingComment.lead_id, comment);
+    } catch (fieldError) {
+      console.error("Не удалось записать комментарий в поле «Комментарий инженера»:", fieldError.message);
+
+      await send("❌ Не удалось сохранить комментарий в сделке. Отправьте комментарий ещё раз.");
 
       return;
     }
@@ -7948,7 +7959,7 @@ return;
 
     delete userPendingResultTask[userKey];
 
-    await send("Укажите комментарий");
+    await askConductComment(send, stored.lead_id);
 
     return;
   }
