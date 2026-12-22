@@ -6,6 +6,8 @@ const closed = [];
 const notes = [];
 let tasks;
 let failSensei = false;
+let failFieldWrite = false;
+const fieldWrites = [];
 let waitResult = { id: 888 };
 const leads = {
   301: { id: 301, status_id: 1, price: 90000, owner: "Иван Инженеров", contract: "А/1", address: "Минск, Логойский тракт_9" },
@@ -16,6 +18,8 @@ const leads = {
 function resetWorld() {
   closed.length = 0;
   notes.length = 0;
+  fieldWrites.length = 0;
+  failFieldWrite = false;
   failSensei = false;
   waitResult = { id: 888 };
   tasks = [
@@ -54,6 +58,11 @@ const ctx = {
     tasks = tasks.filter((t) => t.id !== taskId);
   },
   addLeadNote: async (leadId, text, options) => notes.push([leadId, text, options]),
+  now: () => Date.UTC(2026, 11, 22, 9, 0), // 22.12.2026 12:00 по Москве
+  updateLeadCustomFields: async (leadId, fields) => {
+    if (failFieldWrite) throw new Error("поле тест-ошибка");
+    fieldWrites.push([leadId, fields]);
+  },
   waitForTaskOfType: async (leadId, type) => {
     assert.strictEqual(type, 1227333);
     return waitResult;
@@ -114,9 +123,33 @@ const CLOSED = (result, id) => `Задача amoCRM закрыта с резул
   assert.ok(r.text.startsWith("📋 Найдены задачи на согласование проекта:"));
   assert.deepStrictEqual(r.buttons, ["А/2"]);
 
-  // 6.3 «Думает»
+  // 6.3 «Думает»: время следующего касания → поле 557362 → только потом закрытие задачи
   await say(env, "А/2");
   r = await say(env, "Думает");
+  assert.ok(r.text.startsWith("Укажите дату и время следующего касания клиента в формате дд.мм.гггг чч.мм"));
+  assert.strictEqual(closed.length, 1, "до ввода времени задача не закрывается");
+  for (const bad of ["завтра", "25.12.2026", "31.02.2027 10.00", "25.13.2026 10.00", "25.12.2026 25.00", "25.12.2026 10.75"]) {
+    r = await say(env, bad);
+    assert.ok(r.text.startsWith("Неверный формат."), bad);
+  }
+  for (const past of ["22.12.2026 12.00", "21.12.2026 18.30", "01.01.2020 10:00"]) {
+    r = await say(env, past);
+    assert.ok(r.text.startsWith("Время должно быть позже текущего."), past);
+  }
+  assert.strictEqual(closed.length, 1);
+  assert.strictEqual(fieldWrites.length, 0);
+  failFieldWrite = true;
+  r = await say(env, "25.12.2026 14.30");
+  assert.ok(r.text.startsWith("❌ Не удалось сохранить время касания"));
+  assert.strictEqual(closed.length, 1, "при сбое записи задача не закрывается");
+  failFieldWrite = false;
+  failSensei = true;
+  r = await say(env, "25.12.2026 14:30");
+  assert.ok(r.text.includes("Отправьте любое сообщение, чтобы повторить закрытие"));
+  assert.deepStrictEqual(fieldWrites, [[302, { 557362: Date.UTC(2026, 11, 25, 11, 30) / 1000 }]]);
+  failSensei = false;
+  r = await say(env, "повтор");
+  assert.strictEqual(fieldWrites.length, 1, "время не записывается повторно");
   assert.deepStrictEqual(closed[1], [302, 22, "Думает"]);
   assert.ok(env.out.some((m) => m.text === CLOSED("Думает", 302)));
   assert.strictEqual(env.out[env.out.length - 2].text, "Задач на согласование проекта не найдено");
@@ -196,7 +229,15 @@ const CLOSED = (result, id) => `Задача amoCRM закрыта с резул
   assert.strictEqual(r.text, "MAIN_MENU");
   assert.ok(env.out.some((m) => m.text.includes("Не дождался появления задачи «Отправить проект»")));
 
-  // нет задач
+  // проверка разбора даты
+{
+  const now = Date.UTC(2026, 11, 22, 9, 0);
+  assert.deepStrictEqual(ap.parseNextTouch(" 1.1.2027 0.05 ", now), { ok: true, unix: Date.UTC(2026, 11, 31, 21, 5) / 1000 });
+  assert.strictEqual(ap.parseNextTouch("22.12.2026 12.01", now).ok, true);
+  assert.strictEqual(ap.parseNextTouch("22.12.2026 12.00", now).ok, false);
+}
+
+// нет задач
   resetWorld();
   tasks = [];
   env = makeEnv();

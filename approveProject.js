@@ -41,6 +41,42 @@ const COMMENT_PROMPT = {
   [BTN.REFUSE]: "Укажите комментарий для менеджера"
 };
 
+// Поле сделки «Дата и время задачи» (тип «дата и время»): время следующего касания клиента.
+const FIELD_NEXT_TOUCH = 557362;
+const MOSCOW_OFFSET_HOURS = 3; // Москва без перехода на летнее время
+
+const TOUCH_PROMPT =
+  "Укажите дату и время следующего касания клиента в формате дд.мм.гггг чч.мм (например, 25.12.2026 14.30)";
+
+// Разбирает «дд.мм.гггг чч.мм» (время можно и через двоеточие) по московскому времени.
+// Возвращает { ok: true, unix } или { ok: false, message }. Время должно быть позже nowMs.
+function parseNextTouch(input, nowMs) {
+  const match = /^(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2})[.:](\d{2})$/.exec(String(input || "").trim());
+  const formatError = { ok: false, message: `Неверный формат. ${TOUCH_PROMPT}` };
+
+  if (!match) {
+    return formatError;
+  }
+
+  const [day, month, year, hour, minute] = match.slice(1).map(Number);
+  const utc = Date.UTC(year, month - 1, day, hour - MOSCOW_OFFSET_HOURS, minute);
+  const check = new Date(utc + MOSCOW_OFFSET_HOURS * 3600 * 1000);
+
+  if (
+    month < 1 || month > 12 || hour > 23 || minute > 59 ||
+    check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day ||
+    check.getUTCHours() !== hour || check.getUTCMinutes() !== minute
+  ) {
+    return formatError;
+  }
+
+  if (utc <= nowMs) {
+    return { ok: false, message: `Время должно быть позже текущего. ${TOUCH_PROMPT}` };
+  }
+
+  return { ok: true, unix: Math.floor(utc / 1000) };
+}
+
 const CARD_QUESTION = "Согласовать проект?"; // карточка выбранной сделки
 const SEND_QUESTION = "Отправить клиенту проект?"; // после «Вернуться к отправке»
 
@@ -149,6 +185,19 @@ async function backToSend(ctx, userKey, state, send) {
   await send(SEND_QUESTION, SEND_BUTTONS);
 }
 
+async function handleTouchClose(ctx, userKey, state, send) {
+  const item = state.selected;
+  const result = RESULT[BTN.THINKING];
+
+  if (await closeTask(ctx, item, item.task_id, result, send)) {
+    await finish(ctx, userKey, state, result, send);
+  } else {
+    await send("Время касания записано. Отправьте любое сообщение, чтобы повторить закрытие задачи.");
+  }
+
+  return true;
+}
+
 async function handle({ ctx, userKey, text, send }) {
   const state = states.get(userKey);
 
@@ -196,7 +245,15 @@ async function handle({ ctx, userKey, text, send }) {
       return true;
     }
 
-    // 6.1 / 6.3: сразу закрываем задачу.
+    // «Думает»: сначала время следующего касания (поле сделки), задача закрывается только после него.
+    if (input === BTN.THINKING) {
+      state.step = "touch";
+      state.touchSaved = false;
+      await send(TOUCH_PROMPT);
+      return true;
+    }
+
+    // 6.1: сразу закрываем задачу.
     const result = RESULT[input];
 
     if (await closeTask(ctx, state.selected, state.selected.task_id, result, send, CARD_BUTTONS)) {
@@ -204,6 +261,34 @@ async function handle({ ctx, userKey, text, send }) {
     }
 
     return true;
+  }
+
+  // «Думает»: дата и время следующего касания → поле сделки → закрытие задачи.
+  if (state.step === "touch") {
+    const item = state.selected;
+    const parsed = parseNextTouch(input, typeof ctx.now === "function" ? ctx.now() : Date.now());
+
+    if (!parsed.ok) {
+      await send(parsed.message);
+      return true;
+    }
+
+    try {
+      await ctx.updateLeadCustomFields(item.lead_id, { [FIELD_NEXT_TOUCH]: parsed.unix });
+    } catch (error) {
+      console.error("[Согласование проекта] не удалось записать время касания:", error.message);
+      await send("❌ Не удалось сохранить время касания в сделке. Отправьте дату и время ещё раз.");
+      return true;
+    }
+
+    state.step = "touch_close";
+
+    return handleTouchClose(ctx, userKey, state, send);
+  }
+
+  // Время касания уже записано; закрытие задачи не удалось — повторяем по любому сообщению.
+  if (state.step === "touch_close") {
+    return handleTouchClose(ctx, userKey, state, send);
   }
 
   // 6.4 / 6.5: комментарий → обычное (не закреплённое) примечание → закрытие задачи.
@@ -272,4 +357,4 @@ async function handle({ ctx, userKey, text, send }) {
   return false;
 }
 
-module.exports = { start, handle, isActive, reset, BUTTON_TEXT: "Согласовать проект", BTN, RESULT, TASK_TYPE_APPROVE };
+module.exports = { start, handle, isActive, reset, parseNextTouch, FIELD_NEXT_TOUCH, BUTTON_TEXT: "Согласовать проект", BTN, RESULT, TASK_TYPE_APPROVE };

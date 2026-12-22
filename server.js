@@ -5119,6 +5119,7 @@ const projectCheckContext = {
   loadAllTasksPaginated,
   senseiCompleteTask,
   addLeadNote,
+  updateLeadCustomFields,
   waitForTaskOfType,
   sanitizeForMarkdown,
   showMainMenu: (send) => send(MAIN_MENU_TEXT, MAIN_MENU_BUTTONS)
