@@ -3288,6 +3288,7 @@ function formatConductMeasurementLine(item, index) {
     `${index + 1}. ` +
     remeasureLinePrefix(item) +
     `Дата замера: ${mdValue(item.measure_date)}; ` +
+    (item.engineer_comment ? `Комментарий инженера: ${mdValue(item.engineer_comment)}; ` : "") +
     `Адрес замера: ${monoAddress(item.address)}; ` +
     (mapsLink ? `[📍 Перейти на яндекс карты](${mapsLink}); ` : "") +
     `Ответственный менеджер: ${mdValue(item.manager_name)}; ` +
@@ -3297,7 +3298,6 @@ function formatConductMeasurementLine(item, index) {
     `Имя клиента: ${mdValue(item.contact_name)}; ` +
     `№ телефона (-ов) клиента: ${mdValue(item.contact_phones)}; ` +
     `№ договора: ${mdValue(item.contract_number)}; ` +
-    (item.engineer_comment ? `Комментарий инженера: ${mdValue(item.engineer_comment)}; ` : "") +
     `Ссылка на сделку: ${item.lead_link}\n\n`
   );
 }
@@ -3390,6 +3390,7 @@ function formatConductMeasurementDetail(item) {
   return (
     remeasureCardPrefix(item) +
     `${mdField("Дата замера", item.measure_date)}\n` +
+    (item.engineer_comment ? `${mdField("Комментарий инженера", item.engineer_comment)}\n` : "") +
     `${mdMonoField("Адрес замера", item.address)}\n` +
     (mapsLink ? `[📍 Перейти на яндекс карты](${mapsLink})\n` : "") +
     `${mdField("Ответственный менеджер", item.manager_name)}\n` +
@@ -3399,7 +3400,6 @@ function formatConductMeasurementDetail(item) {
     `${mdField("Имя клиента", item.contact_name)}\n` +
     `${mdField("№ телефона (-ов) клиента", item.contact_phones)}\n` +
     `${mdField("№ договора", item.contract_number)}\n` +
-    (item.engineer_comment ? `${mdField("Комментарий инженера", item.engineer_comment)}\n` : "") +
     `${mdLink("Ссылка на сделку", item.lead_link)}`
   );
 }
