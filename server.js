@@ -5706,6 +5706,9 @@ async function processUserMessage({
 
     delete userPendingConfirmComment[userKey];
     userConfirmCommentDone[userKey] = true;
+    // Вопрос с кнопкой «Пропустить» больше не ждёт ответа: иначе защита «отвечать только кнопкой»
+    // остановит повторную обработку кнопки подтверждения.
+    delete userLastBotMessage[userKey];
 
     // Продолжаем сценарий так, будто кнопка подтверждения нажата сейчас.
     await processUserMessage({
