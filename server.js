@@ -846,10 +846,29 @@ async function amoCrmRequest(
   // (например выбор замера по кнопке) с сообщением "Неизвестная команда".
   const doRequestWithRetry = async (maxAttempts = 3) => {
     let lastError;
+    let rateLimitRetries = 0;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        return await doRequest();
+        let response = await doRequest();
+
+        // 429 — amoCRM просит подождать (слишком много запросов). Запрос при этом не выполнен,
+        // поэтому повторить его безопасно для любого метода. Раньше такой ответ возвращался как
+        // есть, и, например, сделка молча выпадала из списка задач.
+        while (response.status === 429 && rateLimitRetries < 5) {
+          rateLimitRetries++;
+
+          const retryAfter = Number(response.headers && response.headers["retry-after"]);
+          const waitMs = Math.min(retryAfter > 0 ? retryAfter * 1000 : rateLimitRetries * 1000, 8000);
+
+          console.log(`amoCRM ${errorLabel}: 429 (слишком много запросов), повтор ${rateLimitRetries} из 5 через ${waitMs} мс`);
+
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
+
+          response = await doRequest();
+        }
+
+        return response;
       } catch (error) {
         lastError = error;
 
