@@ -15,9 +15,12 @@ async function readAll(stream) {
 
 // http — axios-подобный объект (get/put); headers — заголовки авторизации Яндекс.Диска;
 // withRetry(doRequest, label) — повтор при сбоях (ydRequestWithRetry).
-async function uploadDirect({ http, headers, path, fileUrl, withRetry }) {
+async function uploadDirect({ http, headers, path, fileUrl, withRetry, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  // Просим источник не сжимать файл: иначе Content-Length относится к сжатым данным, а бот получает
+  // уже распакованные — файл на Диске получался обрезанным и не открывался.
   const source = await http.get(fileUrl, {
     responseType: "stream",
+    headers: { "Accept-Encoding": "identity" },
     timeout: 60000,
     maxRedirects: 5,
     validateStatus: () => true
@@ -52,15 +55,20 @@ async function uploadDirect({ http, headers, path, fileUrl, withRetry }) {
 
   // Яндекс.Диск принимает файл с известной длиной: берём её из ответа источника,
   // а если её нет — сначала читаем файл целиком.
+  // Длине из заголовка верим только если источник отдаёт файл без сжатия; иначе читаем файл целиком.
+  const encoding = String((source.headers && source.headers["content-encoding"]) || "").toLowerCase();
   const length = Number(source.headers && source.headers["content-length"]);
   let body = source.data;
+  let expectedSize;
   const putHeaders = { "Content-Type": "application/octet-stream" };
 
-  if (Number.isFinite(length) && length > 0) {
+  if (Number.isFinite(length) && length > 0 && (!encoding || encoding === "identity")) {
     putHeaders["Content-Length"] = String(length);
+    expectedSize = length;
   } else {
     body = await readAll(source.data);
     putHeaders["Content-Length"] = String(body.length);
+    expectedSize = body.length;
   }
 
   const put = await http.put(target.data.href, body, {
@@ -75,6 +83,35 @@ async function uploadDirect({ http, headers, path, fileUrl, withRetry }) {
     throw new Error(`Яндекс.Диск не принял файл (HTTP ${put.status})`);
   }
 
+  // Проверяем размер файла на Диске: обрезанный файл не должен остаться незамеченным.
+  let actualSize = null;
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const info = await http.get("https://cloud-api.yandex.net/v1/disk/resources", {
+      params: { path, fields: "size" },
+      headers,
+      timeout: 30000,
+      validateStatus: () => true
+    });
+
+    if (info.status === 200 && info.data && info.data.size !== undefined) {
+      actualSize = Number(info.data.size);
+
+      if (actualSize === expectedSize) {
+        return true;
+      }
+    }
+
+    if (attempt < 3) {
+      await sleep(1500);
+    }
+  }
+
+  if (actualSize !== null) {
+    throw new Error(`размер файла на Диске (${actualSize}) не совпал с исходным (${expectedSize})`);
+  }
+
+  // Размер проверить не удалось (Диск не ответил) — файл принят, считаем загрузку выполненной.
   return true;
 }
 
