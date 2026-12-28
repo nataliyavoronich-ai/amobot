@@ -65,6 +65,8 @@ const ADDRESS_FIELD_ID = 175412; // "Адрес объекта"
 const ENGINEER_COMMENT_FIELD_ID = 555098; // "Комментарий инженера"
 const ZRPO_COMMENT_FIELD_ID = 555424; // "Комментарий ЗРПО"
 const REPORTS_LINK_FIELD_ID = 555436; // "Отчеты и проекты" (ссылка на общую папку)
+const MEASURE_SHEET_LINK_FIELD_ID = 543236; // "Замерный лист" (у нового замерника — ссылка на сайт nzlmk.ru)
+const PHOTO_LINK_FIELD_ID = 543238; // "Фото проема №1" (у нового замерника при загрузке на сайте — ссылка на сайт)
 const DESIGNER_COMMENT_FIELD_ID = 554526; // "Комментарий проектировщика"
 const CONTACT_EMAIL_FIELD_ID = 141995; // "Email рабочий" (контакт)
 
@@ -607,6 +609,8 @@ async function buildDesignerTaskItem(ctx, task, lead) {
     approval_status: ctx.getFieldValueJoined(lead, PROJECT_APPROVAL_STATUS_FIELD_ID),
     approval_date: ctx.formatDateFieldValue(lead, PROJECT_APPROVAL_DATE_FIELD_ID),
     reports_link: ctx.getFieldValueJoined(lead, REPORTS_LINK_FIELD_ID),
+    measure_sheet_link: ctx.getFieldValueJoined(lead, MEASURE_SHEET_LINK_FIELD_ID),
+    photo_link: ctx.getFieldValueJoined(lead, PHOTO_LINK_FIELD_ID),
     payments
   };
 }
@@ -623,7 +627,9 @@ function buildLightDesignerItem(ctx, task, lead) {
     product: ctx.getFieldValueJoined(lead, PRODUCT_FIELD_ID),
     budget: lead.price !== undefined && lead.price !== null ? String(lead.price) : "",
     address: ctx.getFieldValueJoined(lead, ADDRESS_FIELD_ID),
-    reports_link: ctx.getFieldValueJoined(lead, REPORTS_LINK_FIELD_ID)
+    reports_link: ctx.getFieldValueJoined(lead, REPORTS_LINK_FIELD_ID),
+    measure_sheet_link: ctx.getFieldValueJoined(lead, MEASURE_SHEET_LINK_FIELD_ID),
+    photo_link: ctx.getFieldValueJoined(lead, PHOTO_LINK_FIELD_ID)
   };
 }
 
@@ -688,6 +694,34 @@ function mdMonoField(ctx, label, value) {
   return `*${label}:* \`${ctx.sanitizeForMarkdown(value || "—")}\``;
 }
 
+// Ссылки на замерный лист и фотоотчёт. Новый замерник — в поле «Замерный лист» ссылка на сайт
+// nzlmk.ru. Если и фото загружены по-новому (в поле «Фото проема №1» тоже ссылка на сайт) — одна
+// общая ссылка; если фото загружены по-старому — ссылка на сайт для замерного листа и «Отчеты и
+// проекты» как фотоотчёт; если замерник старый — «Отчеты и проекты», как раньше.
+const SITE_LINK_RE = /nzlmk\.ru/i;
+
+function isSiteLink(url) {
+  return SITE_LINK_RE.test(String(url || ""));
+}
+
+// Возвращает [{ label, url }] в порядке вывода.
+function measureLinks(item) {
+  const sheet = String(item.measure_sheet_link || "").trim();
+
+  if (!isSiteLink(sheet)) {
+    return [{ label: "Отчеты и проекты", url: item.reports_link, old: true }];
+  }
+
+  if (isSiteLink(item.photo_link)) {
+    return [{ label: "Электронный замерный лист и фотоотчет", url: sheet }];
+  }
+
+  return [
+    { label: "Электронный замерный лист", url: sheet },
+    { label: "Фотоотчет", url: item.reports_link }
+  ];
+}
+
 function mdLink(label, url) {
   // Именованная ссылка "[текст](url)" на практике дублирует текст — похоже
   // на баг формата на стороне amoMessenger (см. пояснение в server.js).
@@ -719,7 +753,9 @@ function formatDesignerListLine(ctx, item, index) {
   if (item.product) parts.push(`Продукт: ${ctx.sanitizeForMarkdown(item.product)}`);
   if (item.budget) parts.push(`Бюджет сделки: ${ctx.sanitizeForMarkdown(item.budget)}`);
   if (item.address) parts.push("Адрес объекта: `" + ctx.sanitizeForMarkdown(item.address) + "`");
-  if (item.reports_link) parts.push(`📌 [Отчеты и проекты](${item.reports_link})`);
+  measureLinks(item).forEach((link) => {
+    if (link.url) parts.push(`📌 [${link.label}](${link.url})`);
+  });
 
   parts.push(`Ссылка на сделку: ${item.lead_link}`);
 
@@ -765,7 +801,7 @@ function formatDesignerDetailCard(ctx, item, extended) {
     }
   }
 
-  lines.push(mdLink("Отчеты и проекты", item.reports_link));
+  measureLinks(item).forEach((link) => lines.push(mdLink(link.label, link.url)));
   lines.push(mdLink("Ссылка на сделку", item.lead_link));
 
   return header + lines.join("\n");
@@ -2049,7 +2085,9 @@ function formatNewTaskNotification(ctx, name, items) {
     if (item.product) parts.push(safe(item.product));
     if (item.budget) parts.push(safe(item.budget));
     if (item.address) parts.push("`" + safe(item.address) + "`");
-    if (item.reports_link) parts.push(`📌 [Отчеты и проекты](${item.reports_link})`);
+    measureLinks(item).forEach((link) => {
+      if (link.url) parts.push(`📌 [${link.label}](${link.url})`);
+    });
     parts.push(item.lead_link);
 
     const prefix = items.length > 1 ? `${index + 1}. ` : "";
@@ -2437,6 +2475,10 @@ function init(app, ctx) {
 // ============================================================
 
 module.exports = {
+  measureLinks,
+  formatDesignerDetailCard,
+  formatDesignerListLine,
+  formatNewTaskNotification,
   init,
   loadTokens: loadProjectTokensFromRedis,
   startSchedulers
