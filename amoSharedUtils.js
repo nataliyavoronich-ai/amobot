@@ -430,7 +430,7 @@ async function ydUploadFromUrl(path, fileUrl) {
   return response.data;
 }
 
-async function ydWaitForUploadOperation(operationHref, { maxAttempts = 90, delayMs = 2000 } = {}) {
+async function ydWaitForUploadOperation(operationHref, { maxAttempts = 90, delayMs = 2000, state } = {}) {
   if (!operationHref) {
     return true;
   }
@@ -451,6 +451,8 @@ async function ydWaitForUploadOperation(operationHref, { maxAttempts = 90, delay
     if (status === "failed") {
       console.error("[Яндекс.Диск] операция загрузки завершилась со статусом failed:", JSON.stringify(response.data).slice(0, 300));
 
+      if (state) state.reason = "failed";
+
       return false;
     }
 
@@ -459,13 +461,21 @@ async function ydWaitForUploadOperation(operationHref, { maxAttempts = 90, delay
 
   console.error(`[Яндекс.Диск] операция загрузки не завершилась за ${maxAttempts} проверок (${operationHref})`);
 
+  if (state) state.reason = "timeout";
+
   return false;
 }
 
 async function ydUploadFromUrlAndWait(path, fileUrl) {
   const result = await ydUploadFromUrl(path, fileUrl);
-  // Ждём, пока Яндекс.Диск сам скопирует файл по ссылке (до минуты), затем — запасной вариант.
-  const completed = await ydWaitForUploadOperation(result && result.href, { maxAttempts: 30, delayMs: 2000 });
+  // Ждём, пока Яндекс.Диск сам скопирует файл по ссылке (до 3 минут), затем — запасной вариант
+  // (только если операция завершилась ошибкой: пока она идёт, второй поток в тот же файл даёт битый файл).
+  const waitState = {};
+  const completed = await ydWaitForUploadOperation(result && result.href, { maxAttempts: 90, delayMs: 2000, state: waitState });
+
+  if (!completed && waitState.reason === "timeout") {
+    throw new Error(`Яндекс.Диск: загрузка файла в "${path}" не завершилась успехом за отведённое время.`);
+  }
 
   if (!completed) {
     // Яндекс.Диск не смог сам скачать файл по ссылке (или завис) — скачиваем
