@@ -17,10 +17,10 @@ function resetWorld() {
   notes.length = 0;
   failSensei = false;
   tasks = [
-    { id: 11, entity_id: 201, entity_type: "leads", task_type_id: 1227333, is_completed: false, complete_till: 1 },
-    { id: 12, entity_id: 202, entity_type: "leads", task_type_id: 1227333, is_completed: false, complete_till: 4102444800 },
-    { id: 13, entity_id: 203, entity_type: "leads", task_type_id: 1227333, is_completed: false, complete_till: 1 },
-    { id: 14, entity_id: 201, entity_type: "leads", task_type_id: 1874556, is_completed: false, complete_till: 1 } // другой тип
+    { id: 11, entity_id: 201, entity_type: "leads", task_type_id: 1227333, is_completed: false, responsible_user_id: 1, complete_till: 1 },
+    { id: 12, entity_id: 202, entity_type: "leads", task_type_id: 1227333, is_completed: false, responsible_user_id: 1, complete_till: 4102444800 },
+    { id: 13, entity_id: 203, entity_type: "leads", task_type_id: 1227333, is_completed: false, responsible_user_id: 1, complete_till: 1 },
+    { id: 14, entity_id: 201, entity_type: "leads", task_type_id: 1874556, is_completed: false, responsible_user_id: 1, complete_till: 1 } // другой тип
   ];
 }
 
@@ -38,7 +38,7 @@ const ctx = {
     return "";
   },
   formatDateFieldValue: () => "01.12.2026",
-  getUserName: async () => "Менеджер М.",
+  getUserName: async (id) => (id === 1 ? "Инженеров Иван" : id === 2 ? "Субботин Дмитрий" : "Менеджер М."),
   leadBelongsToEngineer: (lead, name) => lead.owner === name,
   loadAllTasksPaginated: async (filter) => {
     assert.strictEqual(filter["filter[task_type][0]"], 1227333);

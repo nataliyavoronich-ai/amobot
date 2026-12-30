@@ -183,6 +183,14 @@ async function loadItem(ctx, task, lead) {
   };
 }
 
+// Совпадение ФИО без учёта регистра и порядка слов («Иван Данилов» = «Данилов Иван»).
+function sameName(a, b) {
+  const norm = (v) => String(v || "").toLowerCase().split(/\s+/).filter(Boolean).sort().join(" ");
+  const x = norm(a);
+
+  return x !== "" && x === norm(b);
+}
+
 // Задачи «Контроль пр-ка» текущего инженера (сделка закреплена за ним, как и в
 // остальных сценариях бота); срок задачи не важен — показываются все открытые.
 async function findItems(ctx, engineerName, taskTypeId = TASK_TYPE_CONTROL) {
@@ -202,11 +210,18 @@ async function findItems(ctx, engineerName, taskTypeId = TASK_TYPE_CONTROL) {
       task.is_completed === false
   );
 
+  // 0) Задача должна быть поставлена именно на этого инженера (ответственный задачи),
+  // а не просто относиться к его сделке: иначе показываются задачи других сотрудников.
+  const responsibleOk = await mapLimit(suitable, AMO_CONCURRENCY, async (task) =>
+    sameName(await ctx.getUserName(task.responsible_user_id), engineerName)
+  );
+  const own = suitable.filter((task, index) => responsibleOk[index]);
+
   // 1) Сделки грузим параллельно и сразу отбрасываем чужие.
-  const leads = await mapLimit(suitable, AMO_CONCURRENCY, (task) => ctx.getLead(task.entity_id));
+  const leads = await mapLimit(own, AMO_CONCURRENCY, (task) => ctx.getLead(task.entity_id));
   const mine = [];
 
-  suitable.forEach((task, index) => {
+  own.forEach((task, index) => {
     const lead = leads[index];
 
     if (lead && ctx.leadBelongsToEngineer(lead, engineerName)) {

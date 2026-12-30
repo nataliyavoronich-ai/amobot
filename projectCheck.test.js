@@ -14,13 +14,15 @@ function resetWorld() {
   closed.length = 0;
   notes.length = 0;
   tasks = [
-    { id: 1, entity_id: 101, entity_type: "leads", task_type_id: 1874556, is_completed: false, complete_till: 1 },
-    { id: 2, entity_id: 102, entity_type: "leads", task_type_id: 1874556, is_completed: false, complete_till: 4102444800 }, // срок в 2100 году
-    { id: 3, entity_id: 103, entity_type: "leads", task_type_id: 1874556, is_completed: false, complete_till: 1 } // чужая сделка
+    { id: 1, entity_id: 101, entity_type: "leads", task_type_id: 1874556, is_completed: false, responsible_user_id: 1, complete_till: 1 },
+    { id: 2, entity_id: 102, entity_type: "leads", task_type_id: 1874556, is_completed: false, responsible_user_id: 1, complete_till: 4102444800 }, // срок в 2100 году
+    { id: 4, entity_id: 104, entity_type: "leads", task_type_id: 1874556, is_completed: false, responsible_user_id: 2, complete_till: 1 }, // сделка инженера, но задача на другого сотрудника
+    { id: 3, entity_id: 103, entity_type: "leads", task_type_id: 1874556, is_completed: false, responsible_user_id: 1, complete_till: 1 } // чужая сделка
   ];
   leads = {
     101: { id: 101, status_id: 11870326, price: 50000, owner: "Иван Инженеров", contract: "М/1", address: "Москва, ул. Ленина_5" },
     102: { id: 102, status_id: 555, price: 70000, owner: "Иван Инженеров", contract: "Д/2", address: "Тула" },
+    104: { id: 104, status_id: 555, price: 5, owner: "Иван Инженеров", contract: "З/4", address: "Сочи" },
     103: { id: 103, status_id: 555, price: 1, owner: "Другой Инженер", contract: "Х/3", address: "Омск" }
   };
 }
@@ -44,7 +46,7 @@ const ctx = {
     return "";
   },
   formatDateFieldValue: () => "01.12.2026",
-  getUserName: async () => "Менеджер М.",
+  getUserName: async (id) => (id === 1 ? "Инженеров Иван" : id === 2 ? "Субботин Дмитрий" : "Менеджер М."),
   leadBelongsToEngineer: (lead, name) => lead.owner === name,
   loadAllTasksPaginated: async (filter) => {
     assert.strictEqual(filter["filter[task_type][0]"], 1874556);
@@ -91,6 +93,7 @@ async function open(env) {
   assert.ok(r.text.includes("1. Дата замера: 01.12.2026; Адрес замера: `Москва, ул. Ленина＿5`;"));
   assert.ok(r.text.includes("Ссылка на сделку: https://zlmk.amocrm.ru/leads/detail/101; Ссылка на проект: https://disk.test/project-101.pdf"));
   assert.ok(!r.text.includes("Омск"), "чужие сделки не показываются");
+  assert.ok(!r.text.includes("Сочи"), "задачи, поставленные на другого сотрудника, не показываются");
   assert.strictEqual(contactCalls, 2, "контакт запрашивается только для сделок своего инженера");
   assert.deepStrictEqual(r.buttons, ["М/1", "Д/2"]);
   assert.deepStrictEqual(r.options, { markdown: true });
